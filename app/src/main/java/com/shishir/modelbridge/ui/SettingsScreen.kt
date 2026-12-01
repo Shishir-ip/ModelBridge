@@ -116,6 +116,31 @@ fun SettingsScreen(onBack: () -> Unit) {
         }
 
         Spacer(Modifier.height(14.dp))
+        SectionHeader("Voice typing")
+        MbCard {
+            Text("Transcription engine", fontSize = 14.sp, fontWeight = FontWeight.Medium)
+            Text("OmniScribe-style: audio is sent to ChatGPT's free transcribe endpoint (any language, no key needed). " +
+                "If it is unavailable, your Groq / OpenAI / Mistral keys can transcribe instead.",
+                fontSize = 11.sp, lineHeight = 14.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Spacer(Modifier.height(10.dp))
+            SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth()) {
+                listOf("auto" to "Auto", "chatgpt" to "ChatGPT", "keys" to "My keys").forEachIndexed { i, (id, label) ->
+                    SegmentedButton(
+                        selected = s.voiceEngine == id,
+                        onClick = { haptic(HapticFeedbackType.TextHandleMove); Store.updateSettings { it.copy(voiceEngine = id) } },
+                        shape = SegmentedButtonDefaults.itemShape(i, 3)
+                    ) { Text(label, fontSize = 13.sp) }
+                }
+            }
+            Spacer(Modifier.height(6.dp))
+            Text(when (s.voiceEngine) {
+                "chatgpt" -> "ChatGPT endpoint only — no API key used."
+                "keys" -> "Whisper via your keys only (Groq, OpenAI, Mistral or custom)."
+                else -> "ChatGPT first, then your keys if it fails. Recommended."
+            }, fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+
+        Spacer(Modifier.height(14.dp))
         SectionHeader("Reliability")
         MbCard {
             Text("Battery optimization", fontSize = 14.sp, fontWeight = FontWeight.Medium)

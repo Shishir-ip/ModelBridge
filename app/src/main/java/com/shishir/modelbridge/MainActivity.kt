@@ -27,6 +27,7 @@ import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
+import androidx.compose.foundation.layout.isImeVisible
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
@@ -54,12 +55,14 @@ class MainActivity : ComponentActivity() {
 
 private val tabs = listOf("home", "chat", "keys", "profiles", "activity")
 
+@OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
 @Composable
 fun AppRoot() {
     val context = LocalContext.current
     val state by Store.state.collectAsState()
     var route by remember { mutableStateOf("home") }
     val haptic = mbHaptic()
+    val imeVisible = androidx.compose.foundation.layout.WindowInsets.isImeVisible
 
     val notifPermission = androidx.activity.compose.rememberLauncherForActivityResult(
         ActivityResultContracts.RequestPermission()
@@ -83,7 +86,7 @@ fun AppRoot() {
     Scaffold(
         containerColor = MaterialTheme.colorScheme.background,
         bottomBar = {
-            if (route in tabs) {
+            if (route in tabs && !imeVisible) {
                 NavigationBar(
                     containerColor = MaterialTheme.colorScheme.surface,
                     tonalElevation = 0.dp

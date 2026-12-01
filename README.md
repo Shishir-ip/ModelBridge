@@ -51,6 +51,8 @@ Clean black & white Material 3 design · light / dark / auto theme · smooth ani
 - **Smart port handling** — if the port is busy (`EADDRINUSE`), ModelBridge automatically binds the next free port and updates the URL; manual port change in Settings restarts the server instantly
 - **Built-in AI chat** — chat with your keys right in the app: Auto mode with the same zero-interruption failover, or pick one exact key; projects, saved sessions, resume where you left off, regenerate, system prompts
 - **Rich chat rendering** — full Markdown, syntax-highlighted code with copy, LaTeX math (MathJax), tables, and one-tap **Run** for HTML blocks in a live preview — all rendered offline
+- **Chat attachments** — tap **+** to add photos (vision models) or text-based files (code, txt, md, json, csv…) to any message
+- **Voice typing** — OmniScribe-style mic with a live sound visualizer: audio is transcribed through ChatGPT's free transcribe endpoint (any language, no key), with optional Whisper fallback via your own keys
 - **Multi-key vault** — unlimited keys per provider, each with its own model code, label, enable/disable and manual order
 - **15 provider presets + custom** — Gemini, Groq, OpenRouter, OpenAI, Anthropic, Mistral, DeepSeek, Together, Cerebras, xAI, Fireworks, SambaNova, Perplexity, GitHub Models, or any OpenAI-compatible host
 - **Automatic real-time failover** — 429/5xx/network errors trigger cooldown + instant switch; auth errors cool down longer; configurable timers
@@ -79,6 +81,8 @@ The **Chat** tab is a full AI chat client powered by the same key vault:
 - **Projects & sessions** — group chats into projects, rename, move, delete. Every session is saved on-device; close the app and resume exactly where you left off.
 - **Rich answers** — Markdown, highlighted code blocks with copy buttons, LaTeX math, tables, and a **Run** button on HTML blocks that opens a live interactive preview.
 - **Per-chat system prompt**, regenerate, stop mid-stream, and a live "which key is answering" indicator.
+- **Attachments** — the **+** button adds images (sent to vision-capable models) or text-based files (inlined into the prompt). Up to 4 per message.
+- **Voice typing** — tap the mic, speak, then **stop** to insert the text or **send** to fire it straight into the chat. Uses the same mechanism as [OmniScribe](https://github.com/Shishir-ip/OmniScribe): an anonymous ChatGPT transcribe session — any language, no API key. If that unofficial endpoint is unavailable, ModelBridge can fall back to Whisper on your Groq / OpenAI / Mistral keys (Settings → Voice typing).
 
 ## Use it in your IDE
 
@@ -146,7 +150,7 @@ claude
 
 ## Privacy
 
-Your provider keys **never leave your phone**. ModelBridge has no analytics, no accounts, no cloud. The server only listens on your local network and requires the local API key.
+Your provider keys are stored **only on your phone** and are sent only to the providers you configured. ModelBridge has no analytics, no accounts, no cloud. The server only listens on your local network and requires the local API key. Voice typing sends the recorded audio to ChatGPT's transcribe endpoint (or to your own Whisper provider, if selected) — nothing else.
 
 ## Build from source
 

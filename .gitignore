@@ -13,3 +13,4 @@ keystore.properties
 *.apk
 !docs/**/*.apk
 .qwenwork-media-result-*.json
+.qoder-input-images/

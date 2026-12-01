@@ -81,7 +81,9 @@ class ServerService : Service() {
         for (port in PortPicker.candidates(desired)) {
             val s = BridgeServer(port)
             try {
-                s.start(5000, false)
+                // 30s socket read timeout: large IDE request bodies over Wi-Fi,
+                // and clients that wait ~1s for "100 Continue" before sending.
+                s.start(30_000, false)
                 return s to port
             } catch (e: Exception) {
                 runCatching { s.stop() }

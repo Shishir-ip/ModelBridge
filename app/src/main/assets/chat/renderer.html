@@ -23,8 +23,14 @@ html,body{margin:0;padding:0;background:var(--bg);color:var(--fg);
 .msg{margin-bottom:16px; animation:fadein .18s ease;}
 @keyframes fadein{from{opacity:0; transform:translateY(4px);}to{opacity:1; transform:none;}}
 .user{display:flex; justify-content:flex-end;}
+.user .stack{max-width:86%; display:flex; flex-direction:column; align-items:flex-end; gap:6px;}
 .user .bubble{background:var(--bubble); color:var(--bubblefg); padding:10px 14px;
-  border-radius:18px 18px 4px 18px; max-width:86%; white-space:pre-wrap; word-break:break-word; font-size:14.5px;}
+  border-radius:18px 18px 4px 18px; white-space:pre-wrap; word-break:break-word; font-size:14.5px;}
+.user .imgs{display:flex; flex-wrap:wrap; gap:6px; justify-content:flex-end;}
+.user .imgs img{max-width:180px; max-height:180px; border-radius:14px; border:1px solid var(--border); object-fit:cover;}
+.attchip{display:inline-flex; align-items:center; gap:6px; background:var(--sv,#F4F4F5); border:1px solid var(--border);
+  border-radius:10px; padding:5px 10px; font-size:11.5px; color:var(--muted); max-width:220px;}
+.attchip span{overflow:hidden; text-overflow:ellipsis; white-space:nowrap;}
 .assistant .meta{display:flex; align-items:center; gap:8px; margin-bottom:5px; flex-wrap:wrap;}
 .assistant .meta .who{font-size:11px; color:var(--muted); font-weight:600; letter-spacing:.2px;}
 .assistant .meta .sw{font-size:10px; color:#F59E0B; background:rgba(245,158,11,.12); padding:1px 7px; border-radius:99px; font-weight:600;}
@@ -79,9 +85,9 @@ window.MathJax = {
   startup: { typeset: false }
 };
 </script>
-<script>__MARKDOWN_IT__</script>
-<script>__HIGHLIGHT__</script>
-<script>__MATHJAX__</script>
+<script src="markdown-it.min.js"></script>
+<script src="highlight.min.js"></script>
+<script src="tex-svg.js"></script>
 </head>
 <body data-theme="light">
 <div id="chat"></div>
@@ -149,7 +155,22 @@ window.MathJax = {
 
   function messageHtml(m, i, streamingLast){
     if (m.role === 'user'){
-      return '<div class="msg user"><div class="bubble">' + esc(m.content) + '</div></div>';
+      var atts = m.attachments || [];
+      var imgs = atts.filter(function(a){ return a.isImage && a.data; });
+      var files = atts.filter(function(a){ return !a.isImage; });
+      var inner = '';
+      if (imgs.length){
+        inner += '<div class="imgs">' + imgs.map(function(a){
+          return '<img src="data:' + esc(a.mimeType) + ';base64,' + a.data + '" alt="' + esc(a.name) + '">';
+        }).join('') + '</div>';
+      }
+      if (files.length){
+        inner += '<div class="imgs">' + files.map(function(a){
+          return '<span class="attchip">&#128206;<span>' + esc(a.name) + '</span></span>';
+        }).join('') + '</div>';
+      }
+      if (m.content) inner += '<div class="bubble">' + esc(m.content) + '</div>';
+      return '<div class="msg user"><div class="stack">' + inner + '</div></div>';
     }
     if (m.error){
       return '<div class="msg assistant"><div class="errorbox">' + esc(m.content) + '</div></div>';

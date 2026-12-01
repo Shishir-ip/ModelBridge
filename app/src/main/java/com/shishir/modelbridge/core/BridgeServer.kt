@@ -34,7 +34,7 @@ class BridgeServer(port: Int) : NanoHTTPD(port) {
             if (method == Method.GET && (uri == "/v1/models" || uri == "/models")) return listModels()
 
             if (method == Method.POST) {
-                val bodyStr = session.inputStream.readBytes().decodeToString()
+                val bodyStr = BodyReader.read(session.inputStream, session.headers)
                 val body = runCatching { json.parseToJsonElement(bodyStr).obj() }.getOrNull()
                     ?: return errorResp(ClientProtocol.OPENAI, Response.Status.BAD_REQUEST, "Body must be a JSON object")
                 when {
@@ -64,7 +64,8 @@ class BridgeServer(port: Int) : NanoHTTPD(port) {
             }
             return errorResp(ClientProtocol.OPENAI, Response.Status.NOT_FOUND, "Unknown endpoint: $uri")
         } catch (e: Exception) {
-            Store.log(LogEntry(type = LogType.ERROR, message = "Server: ${e.message ?: e.javaClass.simpleName}"))
+            Store.log(LogEntry(type = LogType.ERROR,
+                message = "Server ${method} ${uri}: ${e.message ?: e.javaClass.simpleName}"))
             return errorResp(ClientProtocol.OPENAI, Response.Status.INTERNAL_ERROR, "ModelBridge error: ${e.message}")
         }
     }

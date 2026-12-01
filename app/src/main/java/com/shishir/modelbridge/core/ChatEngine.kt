@@ -34,8 +34,24 @@ class ChatEngine {
             putJsonArray("messages") {
                 if (systemPrompt.isNotBlank()) addJsonObject { put("role", "system"); put("content", systemPrompt) }
                 for (m in history) {
-                    if (m.error || m.content.isBlank()) continue
-                    addJsonObject { put("role", m.role); put("content", m.content) }
+                    if (m.error || (m.content.isBlank() && m.attachments.none { it.isImage })) continue
+                    val images = m.attachments.filter { it.isImage && it.data.isNotEmpty() }
+                    if (m.role == "user" && images.isNotEmpty()) {
+                        addJsonObject {
+                            put("role", "user")
+                            putJsonArray("content") {
+                                if (m.content.isNotBlank()) addJsonObject { put("type", "text"); put("text", m.content) }
+                                for (img in images) addJsonObject {
+                                    put("type", "image_url")
+                                    putJsonObject("image_url") {
+                                        put("url", "data:${img.mimeType};base64,${img.data}")
+                                    }
+                                }
+                            }
+                        }
+                    } else {
+                        addJsonObject { put("role", m.role); put("content", m.content) }
+                    }
                 }
             }
             put("stream", true)

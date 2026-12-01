@@ -1,16 +1,25 @@
 package com.shishir.modelbridge.ui
 
 import android.content.Intent
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import android.net.Uri
 import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
+import android.provider.OpenableColumns
+import android.util.Base64
 import android.webkit.JavascriptInterface
 import android.webkit.WebResourceRequest
+import android.webkit.WebResourceResponse
 import android.webkit.WebSettings
 import android.webkit.WebView
 import android.webkit.WebViewClient
 import android.widget.Toast
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.PickVisualMediaRequest
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.tween
@@ -19,7 +28,9 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
@@ -27,6 +38,7 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.*
@@ -34,6 +46,12 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
@@ -45,13 +63,16 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
+import androidx.webkit.WebViewAssetLoader
 import com.shishir.modelbridge.core.*
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import kotlinx.serialization.builtins.ListSerializer
 import kotlinx.serialization.json.Json
 import org.json.JSONObject
+import java.io.ByteArrayOutputStream
 
 private val chatJson = Json { ignoreUnknownKeys = true; encodeDefaults = true }
 private val mainHandler = Handler(Looper.getMainLooper())
@@ -63,6 +84,53 @@ private fun relTime(t: Long): String {
         d < 3_600_000 -> "${d / 60_000}m ago"
         d < 86_400_000 -> "${d / 3_600_000}h ago"
         else -> "${d / 86_400_000}d ago"
+    }
+}
+
+/** Attachment picked but not yet sent. */
+private data class PendingAtt(
+    val name: String,
+    val mimeType: String,
+    val isImage: Boolean,
+    val payload: String,          // base64 (image) or text (file)
+    val thumb: ImageBitmap? = null
+)
+
+private fun displayName(context: android.content.Context, uri: Uri): String {
+    var name = "file"
+    runCatching {
+        context.contentResolver.query(uri, null, null, null, null)?.use { c ->
+            val idx = c.getColumnIndex(OpenableColumns.DISPLAY_NAME)
+            if (idx >= 0 && c.moveToFirst()) name = c.getString(idx) ?: "file"
+        }
+    }
+    if (name == "file") name = uri.lastPathSegment?.substringAfterLast('/') ?: "file"
+    return name
+}
+
+private fun loadPendingAtt(context: android.content.Context, uri: Uri): PendingAtt? {
+    val mime = context.contentResolver.getType(uri) ?: ""
+    val name = displayName(context, uri)
+    return if (mime.startsWith("image/")) {
+        runCatching {
+            val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+            context.contentResolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it, null, bounds) }
+            var sample = 1
+            while (bounds.outWidth / sample > 1024 || bounds.outHeight / sample > 1024) sample *= 2
+            val bmp = context.contentResolver.openInputStream(uri)?.use {
+                BitmapFactory.decodeStream(it, null, BitmapFactory.Options().apply { inSampleSize = sample })
+            } ?: return null
+            val out = ByteArrayOutputStream()
+            bmp.compress(Bitmap.CompressFormat.JPEG, 80, out)
+            val thumb = Bitmap.createScaledBitmap(bmp, 96, 96, true).asImageBitmap()
+            PendingAtt(name, "image/jpeg", true, Base64.encodeToString(out.toByteArray(), Base64.NO_WRAP), thumb)
+        }.getOrNull()
+    } else {
+        runCatching {
+            val text = context.contentResolver.openInputStream(uri)?.bufferedReader()?.use { it.readText() } ?: return null
+            if (text.take(8000).contains('\u0000')) return null   // binary file
+            PendingAtt(name, mime.ifEmpty { "text/plain" }, false, text.take(200_000))
+        }.getOrNull()
     }
 }
 
@@ -101,7 +169,7 @@ fun ChatScreen(onOpenKeys: () -> Unit) {
 private fun SessionListView(onOpen: (String) -> Unit, onOpenKeys: () -> Unit) {
     val state by Store.state.collectAsState()
     val haptic = mbHaptic()
-    var filterProject by remember { mutableStateOf<String?>(null) } // null = all
+    var filterProject by remember { mutableStateOf<String?>(null) }
     var showNewProject by remember { mutableStateOf(false) }
     var manageProject by remember { mutableStateOf<ChatProject?>(null) }
     var renameSession by remember { mutableStateOf<ChatSession?>(null) }
@@ -181,55 +249,53 @@ private fun SessionListView(onOpen: (String) -> Unit, onOpenKeys: () -> Unit) {
                     val project = state.chatProjects.find { it.id == s.projectId }
                     val snippet = s.messages.lastOrNull { it.content.isNotBlank() }?.content
                         ?.replace(Regex("[#*`>\\[\\]]"), "")?.replace(Regex("\\s+"), " ")?.trim() ?: "No messages yet"
-                    Box {
-                        MbCard(Modifier.combinedClickable(
-                            onClick = { haptic(HapticFeedbackType.TextHandleMove); onOpen(s.id) },
-                            onLongClick = { haptic(HapticFeedbackType.LongPress); menu = true }
-                        )) {
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                Column(Modifier.weight(1f)) {
-                                    Text(s.title, fontWeight = FontWeight.SemiBold, fontSize = 14.sp, maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis)
-                                    Spacer(Modifier.height(2.dp))
-                                    Text(snippet, fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                        maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                    Spacer(Modifier.height(6.dp))
-                                    Row(verticalAlignment = Alignment.CenterVertically) {
-                                        Text(relTime(s.updatedAt), fontSize = 10.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                                        Text(" · ${s.messages.size} messages", fontSize = 10.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                                        if (project != null) {
+                    MbCard(Modifier.combinedClickable(
+                        onClick = { haptic(HapticFeedbackType.TextHandleMove); onOpen(s.id) },
+                        onLongClick = { haptic(HapticFeedbackType.LongPress); menu = true }
+                    )) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Column(Modifier.weight(1f)) {
+                                Text(s.title, fontWeight = FontWeight.SemiBold, fontSize = 14.sp, maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis)
+                                Spacer(Modifier.height(2.dp))
+                                Text(snippet, fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                Spacer(Modifier.height(6.dp))
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    Text(relTime(s.updatedAt), fontSize = 10.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                    Text(" · ${s.messages.size} messages", fontSize = 10.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                    if (project != null) {
+                                        Spacer(Modifier.width(8.dp))
+                                        Text(project.name, fontSize = 10.sp, fontWeight = FontWeight.SemiBold,
+                                            color = MaterialTheme.colorScheme.onSecondaryContainer,
+                                            modifier = Modifier
+                                                .background(MaterialTheme.colorScheme.secondaryContainer, RoundedCornerShape(50))
+                                                .padding(horizontal = 8.dp, vertical = 2.dp), maxLines = 1)
+                                    }
+                                    if (s.mode == "key") {
+                                        val k = state.keys.find { it.id == s.keyId }
+                                        if (k != null) {
                                             Spacer(Modifier.width(8.dp))
-                                            Text(project.name, fontSize = 10.sp, fontWeight = FontWeight.SemiBold,
-                                                color = MaterialTheme.colorScheme.onSecondaryContainer,
-                                                modifier = Modifier
-                                                    .background(MaterialTheme.colorScheme.secondaryContainer, RoundedCornerShape(50))
-                                                    .padding(horizontal = 8.dp, vertical = 2.dp), maxLines = 1)
-                                        }
-                                        if (s.mode == "key") {
-                                            val k = state.keys.find { it.id == s.keyId }
-                                            if (k != null) {
-                                                Spacer(Modifier.width(8.dp))
-                                                Text(k.displayLabel(), fontSize = 10.sp, color = Accent.blue, maxLines = 1)
-                                            }
+                                            Text(k.displayLabel(), fontSize = 10.sp, color = Accent.blue, maxLines = 1)
                                         }
                                     }
                                 }
-                                Box {
-                                    IconButton(onClick = { menu = true }) {
-                                        Icon(Icons.Rounded.MoreVert, "More", Modifier.size(18.dp),
-                                            tint = MaterialTheme.colorScheme.onSurfaceVariant)
-                                    }
-                                    DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
-                                        DropdownMenuItem(text = { Text("Rename", fontSize = 13.sp) },
-                                            leadingIcon = { Icon(Icons.Rounded.Edit, null, Modifier.size(16.dp)) },
-                                            onClick = { menu = false; renameSession = s })
-                                        DropdownMenuItem(text = { Text("Move to project", fontSize = 13.sp) },
-                                            leadingIcon = { Icon(Icons.Rounded.DriveFileMove, null, Modifier.size(16.dp)) },
-                                            onClick = { menu = false; moveSession = s })
-                                        DropdownMenuItem(text = { Text("Delete", fontSize = 13.sp, color = MaterialTheme.colorScheme.error) },
-                                            leadingIcon = { Icon(Icons.Rounded.Delete, null, Modifier.size(16.dp), tint = MaterialTheme.colorScheme.error) },
-                                            onClick = { menu = false; deleteSession = s })
-                                    }
+                            }
+                            Box {
+                                IconButton(onClick = { menu = true }) {
+                                    Icon(Icons.Rounded.MoreVert, "More", Modifier.size(18.dp),
+                                        tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                                }
+                                DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
+                                    DropdownMenuItem(text = { Text("Rename", fontSize = 13.sp) },
+                                        leadingIcon = { Icon(Icons.Rounded.Edit, null, Modifier.size(16.dp)) },
+                                        onClick = { menu = false; renameSession = s })
+                                    DropdownMenuItem(text = { Text("Move to project", fontSize = 13.sp) },
+                                        leadingIcon = { Icon(Icons.Rounded.DriveFileMove, null, Modifier.size(16.dp)) },
+                                        onClick = { menu = false; moveSession = s })
+                                    DropdownMenuItem(text = { Text("Delete", fontSize = 13.sp, color = MaterialTheme.colorScheme.error) },
+                                        leadingIcon = { Icon(Icons.Rounded.Delete, null, Modifier.size(16.dp), tint = MaterialTheme.colorScheme.error) },
+                                        onClick = { menu = false; deleteSession = s })
                                 }
                             }
                         }
@@ -354,7 +420,7 @@ private fun ConversationView(session: ChatSession, onBack: () -> Unit, onOpenKey
 
     var title by remember(session.id) { mutableStateOf(session.title) }
     var messages by remember(session.id) {
-        mutableStateOf(session.messages.filterNot { it.role == "assistant" && it.content.isBlank() && !it.error })
+        mutableStateOf(session.messages.filterNot { it.role == "assistant" && it.content.isBlank() && !it.error && it.attachments.isEmpty() })
     }
     var input by remember(session.id) { mutableStateOf("") }
     var streaming by remember(session.id) { mutableStateOf(false) }
@@ -368,18 +434,23 @@ private fun ConversationView(session: ChatSession, onBack: () -> Unit, onOpenKey
     var showDelete by remember { mutableStateOf(false) }
     var modeMenu by remember { mutableStateOf(false) }
     var overflow by remember { mutableStateOf(false) }
+    var attachMenu by remember { mutableStateOf(false) }
+    var pendingAtt by remember(session.id) { mutableStateOf<List<PendingAtt>>(emptyList()) }
+
+    // ---- voice ----
+    var voiceMode by remember(session.id) { mutableIntStateOf(0) }   // 0 idle · 1 listening · 2 transcribing
+    var voicePartial by remember(session.id) { mutableStateOf("") }
+    var voiceSendAfter by remember(session.id) { mutableStateOf(false) }
+    var rmsHistory by remember(session.id) { mutableStateOf(List(30) { 0f }) }
+    val typer = remember { VoiceTyper(context) }
+
     val webViewRef = remember { mutableStateOf<WebView?>(null) }
     val lastRender = remember { mutableLongStateOf(0L) }
     val lastSave = remember { mutableLongStateOf(0L) }
-    val rendererHtml = remember {
-        runCatching {
-            val a = context.assets
-            fun read(n: String) = a.open("chat/$n").bufferedReader().use { it.readText() }
-            read("renderer.html")
-                .replace("__MARKDOWN_IT__", read("markdown-it.min.js"))
-                .replace("__HIGHLIGHT__", read("highlight.min.js"))
-                .replace("__MATHJAX__", read("tex-svg.js"))
-        }.getOrDefault("<html><body>Renderer failed to load</body></html>")
+    val assetLoader = remember {
+        WebViewAssetLoader.Builder()
+            .addPathHandler("/assets/", WebViewAssetLoader.AssetsPathHandler(context))
+            .build()
     }
 
     fun render(force: Boolean = false, final: Boolean = false) {
@@ -461,15 +532,25 @@ private fun ConversationView(session: ChatSession, onBack: () -> Unit, onOpenKey
         }
     }
 
-    fun send() {
-        val text = input.trim()
-        if (text.isEmpty() || streaming) return
+    fun send(overrideText: String? = null) {
+        val text = (overrideText ?: input).trim()
+        if ((text.isEmpty() && pendingAtt.isEmpty()) || streaming) return
         haptic(HapticFeedbackType.LongPress)
-        val userMsg = ChatMessage(role = "user", content = text)
+        var content = text
+        val atts = mutableListOf<ChatAttachment>()
+        for (p in pendingAtt) {
+            if (p.isImage) atts.add(ChatAttachment(p.name, p.mimeType, p.payload, true))
+            else {
+                content += "\n\n[Attached file: ${p.name}]\n```\n${p.payload}\n```"
+                atts.add(ChatAttachment(p.name, p.mimeType, "", false))
+            }
+        }
+        val userMsg = ChatMessage(role = "user", content = content, attachments = atts)
         val history = messages + userMsg
-        if (title == "New chat") title = ChatEngine.titleFor(text)
+        if (title == "New chat") title = ChatEngine.titleFor(text.ifEmpty { pendingAtt.first().name })
         messages = history + ChatMessage(role = "assistant")
         input = ""
+        pendingAtt = emptyList()
         startStream(history)
     }
 
@@ -483,16 +564,86 @@ private fun ConversationView(session: ChatSession, onBack: () -> Unit, onOpenKey
         startStream(history)
     }
 
+    // ---- voice control ----
+    fun startVoice(sendAfter: Boolean) {
+        voiceSendAfter = sendAfter
+        voicePartial = ""
+        rmsHistory = List(30) { 0f }
+        voiceMode = 1
+        val ok = typer.start(
+            onRms = { v -> rmsHistory = rmsHistory.drop(1) + v },
+            onPartial = { voicePartial = it },
+            onFinal = { text ->
+                voiceMode = 0
+                if (text.isNotBlank()) {
+                    if (voiceSendAfter) send(text)
+                    else input = if (input.isBlank()) text else "$input $text"
+                } else if (voiceSendAfter) {
+                    Toast.makeText(context, "Nothing transcribed", Toast.LENGTH_SHORT).show()
+                }
+            },
+            onError = { msg ->
+                voiceMode = 0
+                Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
+            }
+        )
+        if (!ok) voiceMode = 0
+    }
+
+    val micPermission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+        if (granted) startVoice(false)
+        else Toast.makeText(context, "Microphone permission is needed for voice typing", Toast.LENGTH_LONG).show()
+    }
+
+    fun onMicTap() {
+        haptic(HapticFeedbackType.LongPress)
+        if (!typer.available()) {
+            Toast.makeText(context, "Speech recognition is not available on this device", Toast.LENGTH_LONG).show()
+            return
+        }
+        if (androidx.core.content.ContextCompat.checkSelfPermission(context, android.Manifest.permission.RECORD_AUDIO)
+            == android.content.pm.PackageManager.PERMISSION_GRANTED) startVoice(false)
+        else micPermission.launch(android.Manifest.permission.RECORD_AUDIO)
+    }
+
+    // smooth decay of the visualizer bars
+    LaunchedEffect(voiceMode) {
+        while (voiceMode == 1) {
+            delay(70)
+            rmsHistory = rmsHistory.map { it * 0.82f }
+        }
+    }
+
+    // ---- attachment pickers ----
+    fun addAttachment(uri: Uri?) {
+        if (uri == null) return
+        scope.launch(Dispatchers.IO) {
+            val att = loadPendingAtt(context, uri)
+            withContext(Dispatchers.Main) {
+                if (att == null) Toast.makeText(context, "Unsupported file — use images or text-based files", Toast.LENGTH_SHORT).show()
+                else if (pendingAtt.size >= 4) Toast.makeText(context, "Maximum 4 attachments per message", Toast.LENGTH_SHORT).show()
+                else pendingAtt = pendingAtt + att
+            }
+        }
+    }
+
+    val pickImage = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { addAttachment(it) }
+    val pickFile = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { addAttachment(it) }
+
     DisposableEffect(session.id) {
         onDispose {
             engine?.cancel()
+            typer.cancel()
             webViewRef.value?.destroy()
         }
     }
 
-    LaunchedEffect(dark) { render(force = true, final = !streaming) }
+    LaunchedEffect(dark) {
+        webViewRef.value?.setBackgroundColor(if (dark) 0xFF09090B.toInt() else 0xFFFAFAFA.toInt())
+        render(force = true, final = !streaming)
+    }
 
-    Column(Modifier.fillMaxSize()) {
+    Column(Modifier.fillMaxSize().imePadding()) {
         // ---- top bar ----
         Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
             IconButton(onClick = { haptic(HapticFeedbackType.TextHandleMove); onBack() }) {
@@ -576,44 +727,74 @@ private fun ConversationView(session: ChatSession, onBack: () -> Unit, onOpenKey
         Spacer(Modifier.height(6.dp))
 
         // ---- messages ----
-        AndroidView(
-            factory = { ctx ->
-                WebView(ctx).apply {
-                    settings.javaScriptEnabled = true
-                    settings.domStorageEnabled = true
-                    settings.allowFileAccess = false
-                    settings.allowContentAccess = false
-                    settings.mixedContentMode = WebSettings.MIXED_CONTENT_NEVER_ALLOW
-                    settings.setSupportZoom(false)
-                    setBackgroundColor(android.graphics.Color.TRANSPARENT)
-                    addJavascriptInterface(object {
-                        @JavascriptInterface
-                        fun copy(text: String) {
-                            mainHandler.post {
-                                clip.setText(AnnotatedString(text))
-                                Toast.makeText(context, "Copied", Toast.LENGTH_SHORT).show()
+        Box(Modifier.weight(1f).fillMaxWidth()) {
+            AndroidView(
+                factory = { ctx ->
+                    WebView(ctx).apply {
+                        settings.javaScriptEnabled = true
+                        settings.domStorageEnabled = true
+                        settings.allowFileAccess = false
+                        settings.allowContentAccess = false
+                        settings.mixedContentMode = WebSettings.MIXED_CONTENT_NEVER_ALLOW
+                        settings.setSupportZoom(false)
+                        setBackgroundColor(if (dark) 0xFF09090B.toInt() else 0xFFFAFAFA.toInt())
+                        addJavascriptInterface(object {
+                            @JavascriptInterface
+                            fun copy(text: String) {
+                                mainHandler.post {
+                                    clip.setText(AnnotatedString(text))
+                                    Toast.makeText(context, "Copied", Toast.LENGTH_SHORT).show()
+                                }
+                            }
+                            @JavascriptInterface
+                            fun runHtml(code: String) {
+                                mainHandler.post { htmlPreview = code }
+                            }
+                        }, "MB")
+                        webViewClient = object : WebViewClient() {
+                            override fun shouldInterceptRequest(view: WebView, request: WebResourceRequest): WebResourceResponse? =
+                                assetLoader.shouldInterceptRequest(request.url)
+                            override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
+                                if (request.url.host == "appassets.androidplatform.net") return false
+                                runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, request.url)) }
+                                return true
+                            }
+                            override fun onPageFinished(view: WebView, url: String?) {
+                                render(force = true, final = true)
+                                mainHandler.postDelayed({ render(force = true, final = !streaming) }, 600)
                             }
                         }
-                        @JavascriptInterface
-                        fun runHtml(code: String) {
-                            mainHandler.post { htmlPreview = code }
-                        }
-                    }, "MB")
-                    webViewClient = object : WebViewClient() {
-                        override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
-                            runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, request.url)) }
-                            return true
-                        }
-                        override fun onPageFinished(view: WebView, url: String?) {
-                            render(force = true, final = true)
-                        }
+                        loadUrl("https://appassets.androidplatform.net/assets/chat/renderer.html")
+                        webViewRef.value = this
                     }
-                    loadDataWithBaseURL(null, rendererHtml, "text/html", "utf-8", null)
-                    webViewRef.value = this
+                },
+                modifier = Modifier.fillMaxSize()
+            )
+            // native empty state — no blank/white screen on a fresh chat
+            if (messages.isEmpty() && !streaming) {
+                Column(
+                    Modifier.fillMaxSize().padding(horizontal = 32.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.Center
+                ) {
+                    BridgeLogo(Modifier.size(44.dp))
+                    Spacer(Modifier.height(14.dp))
+                    Text("How can I help today?", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+                    Spacer(Modifier.height(6.dp))
+                    Text("Auto mode uses all your keys and keeps working through rate limits.",
+                        fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        textAlign = androidx.compose.ui.text.style.TextAlign.Center)
+                    Spacer(Modifier.height(18.dp))
+                    listOf("Explain a concept", "Write some code", "Summarize a text").forEach { s ->
+                        OutlinedButton(
+                            onClick = { haptic(HapticFeedbackType.TextHandleMove); input = s + ": " },
+                            shape = RoundedCornerShape(12.dp),
+                            modifier = Modifier.fillMaxWidth().padding(vertical = 3.dp)
+                        ) { Text(s, fontSize = 13.sp) }
+                    }
                 }
-            },
-            modifier = Modifier.weight(1f).fillMaxWidth()
-        )
+            }
+        }
 
         // ---- regenerate ----
         AnimatedVisibility(visible = !streaming && messages.lastOrNull()?.role == "assistant") {
@@ -626,29 +807,147 @@ private fun ConversationView(session: ChatSession, onBack: () -> Unit, onOpenKey
             }
         }
 
-        // ---- input ----
-        Row(
-            Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp),
-            verticalAlignment = Alignment.Bottom
-        ) {
-            OutlinedTextField(
-                value = input, onValueChange = { input = it },
-                placeholder = { Text("Message…", fontSize = 14.sp) },
-                maxLines = 5, shape = FieldShape,
-                textStyle = MaterialTheme.typography.bodyMedium,
-                modifier = Modifier.weight(1f)
-            )
-            Spacer(Modifier.width(8.dp))
-            FilledIconButton(
-                onClick = {
-                    if (streaming) { haptic(HapticFeedbackType.LongPress); engine?.cancel() }
-                    else send()
-                },
-                enabled = streaming || input.isNotBlank(),
-                modifier = Modifier.size(48.dp), shape = RoundedCornerShape(14.dp)
+        // ---- pending attachments ----
+        AnimatedVisibility(visible = pendingAtt.isNotEmpty()) {
+            LazyRow(
+                Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                Icon(if (streaming) Icons.Rounded.Stop else Icons.Rounded.Send,
-                    if (streaming) "Stop" else "Send", Modifier.size(20.dp))
+                items(pendingAtt) { att ->
+                    Box {
+                        if (att.thumb != null) {
+                            Image(att.thumb, att.name, Modifier.size(56.dp).background(MaterialTheme.colorScheme.surfaceVariant, RoundedCornerShape(12.dp)),
+                                contentScale = androidx.compose.ui.layout.ContentScale.Crop)
+                        } else {
+                            Row(Modifier.background(MaterialTheme.colorScheme.surfaceVariant, RoundedCornerShape(12.dp))
+                                .padding(horizontal = 12.dp, vertical = 10.dp).widthIn(max = 160.dp),
+                                verticalAlignment = Alignment.CenterVertically) {
+                                Icon(Icons.Rounded.Description, null, Modifier.size(16.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                                Spacer(Modifier.width(6.dp))
+                                Text(att.name, fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            }
+                        }
+                        Box(
+                            Modifier.align(Alignment.TopEnd).offset(x = 4.dp, y = (-4).dp)
+                                .size(18.dp).background(MaterialTheme.colorScheme.error, CircleShape)
+                                .clickable { pendingAtt = pendingAtt - att },
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(Icons.Rounded.Close, "Remove", Modifier.size(11.dp), tint = MaterialTheme.colorScheme.onError)
+                        }
+                    }
+                }
+            }
+        }
+
+        // ---- input / voice panel ----
+        AnimatedContent(
+            targetState = voiceMode,
+            transitionSpec = { fadeIn(tween(160)).togetherWith(fadeOut(tween(120))) },
+            label = "inputVoice"
+        ) { vm ->
+            when (vm) {
+                1 -> {
+                    // listening: visualizer + stop + send (ChatGPT-style)
+                    Column(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp)) {
+                        if (voicePartial.isNotBlank()) {
+                            Text(voicePartial, fontSize = 13.sp, maxLines = 2, overflow = TextOverflow.Ellipsis,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.fillMaxWidth().padding(horizontal = 6.dp, vertical = 2.dp))
+                        }
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            IconButton(onClick = { haptic(HapticFeedbackType.TextHandleMove); typer.cancel(); voiceMode = 0 }) {
+                                Icon(Icons.Rounded.Close, "Cancel", tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                            }
+                            val barColor = MaterialTheme.colorScheme.onSurface
+                            Canvas(Modifier.weight(1f).height(40.dp).padding(horizontal = 6.dp)) {
+                                val n = rmsHistory.size
+                                val gap = 3.dp.toPx()
+                                val bw = (size.width - gap * (n - 1)) / n
+                                rmsHistory.forEachIndexed { i, v ->
+                                    val h = (3.dp.toPx() + v * (size.height - 4.dp.toPx())).coerceAtMost(size.height)
+                                    val x = i * (bw + gap)
+                                    drawRoundRect(barColor, Offset(x, (size.height - h) / 2), Size(bw, h),
+                                        CornerRadius(bw / 2, bw / 2))
+                                }
+                            }
+                            FilledIconButton(
+                                onClick = { haptic(HapticFeedbackType.LongPress); voiceMode = 2; typer.stop() },
+                                modifier = Modifier.size(44.dp), shape = CircleShape,
+                                colors = IconButtonDefaults.filledIconButtonColors(
+                                    containerColor = MaterialTheme.colorScheme.primary, contentColor = MaterialTheme.colorScheme.onPrimary)
+                            ) { Icon(Icons.Rounded.Stop, "Stop", Modifier.size(20.dp)) }
+                            Spacer(Modifier.width(8.dp))
+                            FilledIconButton(
+                                onClick = { haptic(HapticFeedbackType.LongPress); voiceSendAfter = true; voiceMode = 2; typer.stop() },
+                                modifier = Modifier.size(44.dp), shape = CircleShape,
+                                colors = IconButtonDefaults.filledIconButtonColors(containerColor = Accent.blue, contentColor = Color.White)
+                            ) { Icon(Icons.Rounded.ArrowUpward, "Send voice", Modifier.size(20.dp)) }
+                        }
+                    }
+                }
+                2 -> {
+                    Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 16.dp), verticalAlignment = Alignment.CenterVertically) {
+                        CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp)
+                        Spacer(Modifier.width(12.dp))
+                        Text("Transcribing…", fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.weight(1f))
+                        TextButton(onClick = { typer.cancel(); voiceMode = 0 }) { Text("Cancel", fontSize = 12.sp) }
+                    }
+                }
+                else -> {
+                    Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp), verticalAlignment = Alignment.Bottom) {
+                        Box {
+                            FilledIconButton(
+                                onClick = { haptic(HapticFeedbackType.TextHandleMove); attachMenu = true },
+                                enabled = !streaming,
+                                modifier = Modifier.size(48.dp), shape = RoundedCornerShape(14.dp),
+                                colors = IconButtonDefaults.filledIconButtonColors(
+                                    containerColor = MaterialTheme.colorScheme.surfaceVariant,
+                                    contentColor = MaterialTheme.colorScheme.onSurface)
+                            ) { Icon(Icons.Rounded.Add, "Attach", Modifier.size(22.dp)) }
+                            DropdownMenu(expanded = attachMenu, onDismissRequest = { attachMenu = false }) {
+                                DropdownMenuItem(text = { Text("Photo / image", fontSize = 13.sp) },
+                                    leadingIcon = { Icon(Icons.Rounded.Image, null, Modifier.size(16.dp)) },
+                                    onClick = {
+                                        attachMenu = false
+                                        pickImage.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
+                                    })
+                                DropdownMenuItem(text = { Text("File (text, code, md, csv…)", fontSize = 13.sp) },
+                                    leadingIcon = { Icon(Icons.Rounded.Description, null, Modifier.size(16.dp)) },
+                                    onClick = { attachMenu = false; pickFile.launch(arrayOf("*/*")) })
+                            }
+                        }
+                        Spacer(Modifier.width(8.dp))
+                        OutlinedTextField(
+                            value = input, onValueChange = { input = it },
+                            placeholder = { Text("Message…", fontSize = 14.sp) },
+                            maxLines = 5, shape = FieldShape,
+                            textStyle = MaterialTheme.typography.bodyMedium,
+                            modifier = Modifier.weight(1f)
+                        )
+                        Spacer(Modifier.width(8.dp))
+                        if (input.isBlank() && pendingAtt.isEmpty()) {
+                            FilledIconButton(
+                                onClick = { onMicTap() },
+                                enabled = !streaming,
+                                modifier = Modifier.size(48.dp), shape = RoundedCornerShape(14.dp),
+                                colors = IconButtonDefaults.filledIconButtonColors(
+                                    containerColor = MaterialTheme.colorScheme.surfaceVariant,
+                                    contentColor = MaterialTheme.colorScheme.onSurface)
+                            ) { Icon(Icons.Rounded.Mic, "Voice typing", Modifier.size(22.dp)) }
+                        } else {
+                            FilledIconButton(
+                                onClick = { if (streaming) { haptic(HapticFeedbackType.LongPress); engine?.cancel() } else send() },
+                                enabled = streaming || input.isNotBlank() || pendingAtt.isNotEmpty(),
+                                modifier = Modifier.size(48.dp), shape = RoundedCornerShape(14.dp)
+                            ) {
+                                Icon(if (streaming) Icons.Rounded.Stop else Icons.Rounded.Send,
+                                    if (streaming) "Stop" else "Send", Modifier.size(20.dp))
+                            }
+                        }
+                    }
+                }
             }
         }
     }

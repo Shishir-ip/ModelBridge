@@ -117,7 +117,8 @@ data class AppSettings(
     val requestTimeoutSec: Int = 120,
     val haptics: Boolean = true,
     val autoStartServer: Boolean = false,
-    val defaultProfileId: String = ""
+    val defaultProfileId: String = "",
+    val voiceEngine: String = "auto"       // auto (ChatGPT → keys) | chatgpt | keys
 )
 
 enum class LogType { SUCCESS, SWITCH, ERROR, INFO }
@@ -136,6 +137,14 @@ data class LogEntry(
 // ---------------- Chat ----------------
 
 @Serializable
+data class ChatAttachment(
+    val name: String = "",
+    val mimeType: String = "",
+    val data: String = "",        // base64 for images; empty for text files (inlined into content)
+    val isImage: Boolean = false
+)
+
+@Serializable
 data class ChatMessage(
     val id: String = UUID.randomUUID().toString(),
     val role: String = "user",              // user | assistant
@@ -145,7 +154,8 @@ data class ChatMessage(
     val provider: String = "",
     val model: String = "",
     val switches: Int = 0,
-    val error: Boolean = false
+    val error: Boolean = false,
+    val attachments: List<ChatAttachment> = emptyList()
 )
 
 @Serializable
