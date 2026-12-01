@@ -20,6 +20,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Bolt
+import androidx.compose.material.icons.rounded.Chat
 import androidx.compose.material.icons.rounded.Home
 import androidx.compose.material.icons.rounded.Key
 import androidx.compose.material.icons.rounded.Tune
@@ -51,7 +52,7 @@ class MainActivity : ComponentActivity() {
     }
 }
 
-private val tabs = listOf("home", "keys", "profiles", "activity")
+private val tabs = listOf("home", "chat", "keys", "profiles", "activity")
 
 @Composable
 fun AppRoot() {
@@ -94,6 +95,12 @@ fun AppRoot() {
                         label = { Text("Home", fontSize = 11.sp) }
                     )
                     NavigationBarItem(
+                        selected = route == "chat",
+                        onClick = { haptic(HapticFeedbackType.TextHandleMove); route = "chat" },
+                        icon = { Icon(Icons.Rounded.Chat, null) },
+                        label = { Text("Chat", fontSize = 11.sp) }
+                    )
+                    NavigationBarItem(
                         selected = route == "keys",
                         onClick = { haptic(HapticFeedbackType.TextHandleMove); route = "keys" },
                         icon = { Icon(Icons.Rounded.Key, null) },
@@ -132,6 +139,7 @@ fun AppRoot() {
                         onOpenSettings = { route = "settings" },
                         onOpenAbout = { route = "about" }
                     )
+                    "chat" -> ChatScreen(onOpenKeys = { route = "keys" })
                     "keys" -> KeysScreen()
                     "profiles" -> ProfilesScreen()
                     "activity" -> ActivityScreen()

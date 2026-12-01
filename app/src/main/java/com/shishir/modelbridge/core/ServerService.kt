@@ -46,18 +46,26 @@ class ServerService : Service() {
             stopSelf()
             return START_NOT_STICKY
         }
-        val port = Store.state.value.settings.port
-        val ip = Net.localIpv4()
-        val url = if (ip.isNotEmpty()) "http://$ip:$port/v1" else "http://<phone-ip>:$port/v1"
-        startForegroundCompat(buildNotification(url))
+        if (intent?.action == ACTION_RESTART) {
+            runCatching { server?.stop() }
+            server = null
+            Store.log(LogEntry(type = LogType.INFO, message = "Restarting server (port change)"))
+        }
+        val desiredPort = Store.state.value.settings.port
+        startForegroundCompat(buildNotification(urlFor(desiredPort)))
+        if (server != null) return START_STICKY
+        Store.setServerStarting(true)
         try {
-            if (server == null) {
-                val s = BridgeServer(port)
-                s.start(5000, false)
-                server = s
-                Store.setServerRunning(true)
-                Store.log(LogEntry(type = LogType.INFO, message = "Server started on port $port"))
+            val (s, boundPort) = startWithPortFallback(desiredPort)
+            server = s
+            if (boundPort != desiredPort) {
+                Store.updateSettings { it.copy(port = boundPort) }
+                Store.log(LogEntry(type = LogType.SWITCH,
+                    message = "Port $desiredPort is busy → automatically switched to $boundPort"))
             }
+            Store.setServerRunning(true)
+            Store.log(LogEntry(type = LogType.INFO, message = "Server started on port $boundPort"))
+            getSystemService(NotificationManager::class.java).notify(NOTIF_ID, buildNotification(urlFor(boundPort)))
             acquireLocks()
         } catch (e: Exception) {
             Store.log(LogEntry(type = LogType.ERROR, message = "Server failed to start: ${e.message}"))
@@ -65,6 +73,28 @@ class ServerService : Service() {
             stopSelf()
         }
         return START_STICKY
+    }
+
+    /** Try the desired port, then walk upward until one binds (fixes EADDRINUSE). */
+    private fun startWithPortFallback(desired: Int): Pair<BridgeServer, Int> {
+        var lastError: Exception? = null
+        for (port in PortPicker.candidates(desired)) {
+            val s = BridgeServer(port)
+            try {
+                s.start(5000, false)
+                return s to port
+            } catch (e: Exception) {
+                runCatching { s.stop() }
+                if (!PortPicker.isAddressInUse(e)) throw e
+                lastError = e
+            }
+        }
+        throw lastError ?: IllegalStateException("No free port found")
+    }
+
+    private fun urlFor(port: Int): String {
+        val ip = Net.localIpv4()
+        return if (ip.isNotEmpty()) "http://$ip:$port/v1" else "http://<phone-ip>:$port/v1"
     }
 
     private fun startForegroundCompat(notification: Notification) {
@@ -120,9 +150,16 @@ class ServerService : Service() {
         const val CHANNEL = "server"
         const val NOTIF_ID = 42
         const val ACTION_STOP = "com.shishir.modelbridge.STOP"
+        const val ACTION_RESTART = "com.shishir.modelbridge.RESTART"
 
         fun start(context: Context) {
             val i = Intent(context, ServerService::class.java)
+            if (Build.VERSION.SDK_INT >= 26) context.startForegroundService(i) else context.startService(i)
+        }
+
+        /** Rebind on the (possibly new) configured port without losing foreground state. */
+        fun restart(context: Context) {
+            val i = Intent(context, ServerService::class.java).setAction(ACTION_RESTART)
             if (Build.VERSION.SDK_INT >= 26) context.startForegroundService(i) else context.startService(i)
         }
 

@@ -1,6 +1,9 @@
 # NanoHTTPD
 -keep class fi.iki.elonen.** { *; }
 -dontwarn fi.iki.elonen.**
+# WebView JS bridge (chat renderer)
+-keepattributes JavascriptInterface
+-keepclassmembers class * { @android.webkit.JavascriptInterface <methods>; }
 # OkHttp
 -dontwarn okhttp3.**
 -dontwarn okio.**

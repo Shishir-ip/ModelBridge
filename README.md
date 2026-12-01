@@ -14,7 +14,7 @@ and never let a rate limit interrupt your coding flow again.
 [![Platform](https://img.shields.io/badge/platform-Android%208%2B-111113?style=flat-square)](https://github.com/Shishir-ip/ModelBridge/releases/latest)
 [![Downloads](https://img.shields.io/github/downloads/Shishir-ip/ModelBridge/total?style=flat-square&color=111113)](https://github.com/Shishir-ip/ModelBridge/releases)
 
-[Download APK](https://github.com/Shishir-ip/ModelBridge/releases/latest) · [Setup](#-setup-2-minutes) · [Supported providers](#-supported-providers) · [Use in your IDE](#-use-it-in-your-ide)
+[Download APK](https://github.com/Shishir-ip/ModelBridge/releases/latest) · [Setup](#-setup-2-minutes) · [AI Chat](#-built-in-ai-chat) · [Supported providers](#-supported-providers) · [Use in your IDE](#-use-it-in-your-ide)
 
 </div>
 
@@ -39,15 +39,18 @@ When a key hits a rate limit or fails, ModelBridge **puts it on a temporary cool
 
 ## Screenshots
 
-| Home / Server | Key Vault | Profiles | Live Activity |
-|:---:|:---:|:---:|:---:|
-| <img src="docs/screenshots/home.png" width="210"/> | <img src="docs/screenshots/keys.png" width="210"/> | <img src="docs/screenshots/profiles.png" width="210"/> | <img src="docs/screenshots/activity.png" width="210"/> |
+| Home / Server | AI Chat | Key Vault | Profiles | Live Activity |
+|:---:|:---:|:---:|:---:|:---:|
+| <img src="docs/screenshots/home.png" width="180"/> | <img src="docs/screenshots/chat.png" width="180"/> | <img src="docs/screenshots/keys.png" width="180"/> | <img src="docs/screenshots/profiles.png" width="180"/> | <img src="docs/screenshots/activity.png" width="180"/> |
 
 Clean black & white Material 3 design · light / dark / auto theme · smooth animations & haptics.
 
 ## Features
 
 - **One local endpoint** — Start/Stop toggle, copy-ready Base URL + Local API Key
+- **Smart port handling** — if the port is busy (`EADDRINUSE`), ModelBridge automatically binds the next free port and updates the URL; manual port change in Settings restarts the server instantly
+- **Built-in AI chat** — chat with your keys right in the app: Auto mode with the same zero-interruption failover, or pick one exact key; projects, saved sessions, resume where you left off, regenerate, system prompts
+- **Rich chat rendering** — full Markdown, syntax-highlighted code with copy, LaTeX math (MathJax), tables, and one-tap **Run** for HTML blocks in a live preview — all rendered offline
 - **Multi-key vault** — unlimited keys per provider, each with its own model code, label, enable/disable and manual order
 - **15 provider presets + custom** — Gemini, Groq, OpenRouter, OpenAI, Anthropic, Mistral, DeepSeek, Together, Cerebras, xAI, Fireworks, SambaNova, Perplexity, GitHub Models, or any OpenAI-compatible host
 - **Automatic real-time failover** — 429/5xx/network errors trigger cooldown + instant switch; auth errors cool down longer; configurable timers
@@ -62,10 +65,20 @@ Clean black & white Material 3 design · light / dark / auto theme · smooth ani
 
 1. **Install** — download `ModelBridge-vX.Y.Z.apk` from [Releases](https://github.com/Shishir-ip/ModelBridge/releases/latest) and open it (allow install from unknown sources if asked).
 2. **Add keys** — open **Keys → Add key**, pick a provider, paste your API key, set the model code. Add as many as you like. Use **Test** to verify.
-3. **Start the server** — flip the toggle on **Home**.
+3. **Start the server** — flip the toggle on **Home**. If the port is already in use, ModelBridge picks the next free one automatically and shows the correct URL.
 4. **Copy** the Base URL and Local API Key into your computer's app. Both devices must be on the **same Wi-Fi**.
 
 > Tip: Settings → *Disable battery optimization* so Android never kills the server while your screen is off.
+
+## Built-in AI chat
+
+The **Chat** tab is a full AI chat client powered by the same key vault:
+
+- **Auto mode (default)** — uses all enabled keys with real-time failover. When a key hits its limit mid-task, the request continues on the next key — even across providers — and the answer keeps streaming.
+- **Exact key mode** — pin a chat to one specific key/provider from the chip under the title.
+- **Projects & sessions** — group chats into projects, rename, move, delete. Every session is saved on-device; close the app and resume exactly where you left off.
+- **Rich answers** — Markdown, highlighted code blocks with copy buttons, LaTeX math, tables, and a **Run** button on HTML blocks that opens a live interactive preview.
+- **Per-chat system prompt**, regenerate, stop mid-stream, and a live "which key is answering" indicator.
 
 ## Use it in your IDE
 
@@ -146,7 +159,7 @@ cd ModelBridge
 ./gradlew :app:assembleRelease :app:testReleaseUnitTest
 ```
 
-Unit tests cover the OpenAI ↔ Gemini ↔ Anthropic translation layer, including tool calling and streaming.
+Unit tests cover the OpenAI ↔ Gemini ↔ Anthropic translation layer (tool calling + streaming), chat request building, and the automatic port-fallback logic.
 
 ## License
 

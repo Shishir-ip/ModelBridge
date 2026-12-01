@@ -27,8 +27,8 @@ object Store {
         runCatching {
             if (file.exists()) _state.value = json.decodeFromString(PersistedState.serializer(), file.readText())
         }
-        // server cannot survive process death; reset flag
-        _state.update { it.copy(serverRunning = false) }
+        // server cannot survive process death; reset flags
+        _state.update { it.copy(serverRunning = false, serverStarting = false) }
     }
 
     private fun persist() {
@@ -112,7 +112,33 @@ object Store {
     // ---- Settings ----
     fun updateSettings(block: (AppSettings) -> AppSettings) = mutate { it.copy(settings = block(it.settings)) }
 
-    fun setServerRunning(running: Boolean) = mutate { it.copy(serverRunning = running) }
+    fun setServerRunning(running: Boolean) = mutate { it.copy(serverRunning = running, serverStarting = false) }
+
+    fun setServerStarting(starting: Boolean) = mutate { it.copy(serverStarting = starting) }
+
+    // ---- Chat ----
+    fun upsertSession(session: ChatSession) = mutate { s ->
+        val capped = if (session.messages.size > 500) session.copy(messages = session.messages.takeLast(500)) else session
+        val list = if (s.chatSessions.any { it.id == capped.id })
+            s.chatSessions.map { if (it.id == capped.id) capped else it }
+        else (listOf(capped) + s.chatSessions).take(200)
+        s.copy(chatSessions = list)
+    }
+
+    fun deleteSession(id: String) = mutate { s -> s.copy(chatSessions = s.chatSessions.filterNot { it.id == id }) }
+
+    fun upsertProject(p: ChatProject) = mutate { s ->
+        val list = if (s.chatProjects.any { it.id == p.id }) s.chatProjects.map { if (it.id == p.id) p else it }
+        else s.chatProjects + p
+        s.copy(chatProjects = list)
+    }
+
+    fun deleteProject(id: String) = mutate { s ->
+        s.copy(
+            chatProjects = s.chatProjects.filterNot { it.id == id },
+            chatSessions = s.chatSessions.map { if (it.projectId == id) it.copy(projectId = "") else it }
+        )
+    }
 
     // ---- Logs ----
     fun log(entry: LogEntry) = mutate { s ->

@@ -86,7 +86,7 @@ class BridgeEngine {
         return EngineOutcome.Failure(errors)
     }
 
-    private fun classify(key: ApiKeyEntry, code: Int, resp: Response, s: AppSettings, errBody: String): Pair<Int, String> = when {
+    internal fun classify(key: ApiKeyEntry, code: Int, resp: Response, s: AppSettings, errBody: String): Pair<Int, String> = when {
         code == 429 -> {
             val retryAfter = resp.header("retry-after")?.toIntOrNull()
             (retryAfter ?: s.rateLimitCooldownSec) to "Rate limited"
@@ -98,7 +98,10 @@ class BridgeEngine {
         else -> 30 to "HTTP $code"
     }
 
-    private fun callUpstream(key: ApiKeyEntry, canonicalReq: JsonObject, stream: Boolean, timeoutSec: Int): Response {
+    internal fun callUpstream(key: ApiKeyEntry, canonicalReq: JsonObject, stream: Boolean, timeoutSec: Int): Response =
+        buildCall(key, canonicalReq, stream, timeoutSec).execute()
+
+    internal fun buildCall(key: ApiKeyEntry, canonicalReq: JsonObject, stream: Boolean, timeoutSec: Int): okhttp3.Call {
         val model = key.effectiveModel()
         val jsonMedia = "application/json; charset=utf-8".toMediaType()
         val reqBuilder: Request.Builder
@@ -143,7 +146,7 @@ class BridgeEngine {
                     .post(body.toString().toRequestBody(jsonMedia))
             }
         }
-        return clientFor(timeoutSec).newCall(reqBuilder.build()).execute()
+        return clientFor(timeoutSec).newCall(reqBuilder.build())
     }
 
     /** Quick connectivity/model check used by the "Test" button in the vault. */

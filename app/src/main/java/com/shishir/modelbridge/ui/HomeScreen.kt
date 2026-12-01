@@ -90,18 +90,27 @@ fun HomeScreen(onStartServer: () -> Unit, onOpenKeys: () -> Unit, onOpenSettings
         // ---- Server control ----
         MbCard {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                if (state.serverRunning) PulsingDot(Accent.green) else
-                    Box(Modifier.size(12.dp).background(MaterialTheme.colorScheme.outline, CircleShape))
+                when {
+                    state.serverStarting -> CircularProgressIndicator(
+                        Modifier.size(14.dp), strokeWidth = 2.dp, color = MaterialTheme.colorScheme.onSurface)
+                    state.serverRunning -> PulsingDot(Accent.green)
+                    else -> Box(Modifier.size(12.dp).background(MaterialTheme.colorScheme.outline, CircleShape))
+                }
                 Spacer(Modifier.width(10.dp))
                 Column(Modifier.weight(1f)) {
                     Text("Local Server", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
                     Text(
-                        if (state.serverRunning) "Running · port ${state.settings.port}" else "Stopped",
+                        when {
+                            state.serverStarting -> "Starting…"
+                            state.serverRunning -> "Running · port ${state.settings.port}"
+                            else -> "Stopped"
+                        },
                         style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                 }
                 Switch(
-                    checked = state.serverRunning,
+                    checked = state.serverRunning || state.serverStarting,
+                    enabled = !state.serverStarting,
                     onCheckedChange = { on ->
                         haptic(HapticFeedbackType.LongPress)
                         if (on) onStartServer() else ServerService.stop(context)

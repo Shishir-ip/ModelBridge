@@ -71,13 +71,15 @@ fun SettingsScreen(onBack: () -> Unit) {
             MbField(portText, { portText = it.filter(Char::isDigit).take(5) }, "Port")
             Spacer(Modifier.height(6.dp))
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Text("Valid range 1024–65535. Restart the server to apply.", fontSize = 11.sp,
+                Text("Valid range 1024–65535. If the port is busy, ModelBridge automatically picks the next free one.",
+                    fontSize = 11.sp, lineHeight = 14.sp,
                     color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.weight(1f))
                 TextButton(onClick = {
                     val p = portText.toIntOrNull()
                     if (p != null && p in 1024..65535) {
                         haptic(HapticFeedbackType.LongPress)
                         Store.updateSettings { it.copy(port = p) }
+                        if (Store.state.value.serverRunning) ServerService.restart(context)
                     }
                 }) { Text("Apply", fontSize = 12.sp) }
             }

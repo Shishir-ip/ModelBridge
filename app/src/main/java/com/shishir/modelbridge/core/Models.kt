@@ -133,6 +133,41 @@ data class LogEntry(
     val latencyMs: Long = 0
 )
 
+// ---------------- Chat ----------------
+
+@Serializable
+data class ChatMessage(
+    val id: String = UUID.randomUUID().toString(),
+    val role: String = "user",              // user | assistant
+    val content: String = "",
+    val time: Long = System.currentTimeMillis(),
+    val keyLabel: String = "",
+    val provider: String = "",
+    val model: String = "",
+    val switches: Int = 0,
+    val error: Boolean = false
+)
+
+@Serializable
+data class ChatSession(
+    val id: String = UUID.randomUUID().toString(),
+    val title: String = "New chat",
+    val projectId: String = "",             // "" = no project
+    val mode: String = "auto",              // auto | key
+    val keyId: String = "",                 // used when mode == "key"
+    val systemPrompt: String = "",
+    val messages: List<ChatMessage> = emptyList(),
+    val createdAt: Long = System.currentTimeMillis(),
+    val updatedAt: Long = System.currentTimeMillis()
+)
+
+@Serializable
+data class ChatProject(
+    val id: String = UUID.randomUUID().toString(),
+    val name: String = "",
+    val createdAt: Long = System.currentTimeMillis()
+)
+
 @Serializable
 data class PersistedState(
     val keys: List<ApiKeyEntry> = emptyList(),
@@ -141,5 +176,8 @@ data class PersistedState(
     val logs: List<LogEntry> = emptyList(),
     val totalRequests: Long = 0,
     val totalFailovers: Long = 0,
-    val serverRunning: Boolean = false
+    val serverRunning: Boolean = false,
+    val serverStarting: Boolean = false,
+    val chatProjects: List<ChatProject> = emptyList(),
+    val chatSessions: List<ChatSession> = emptyList()
 )
