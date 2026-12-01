@@ -1,0 +1,199 @@
+package com.shishir.modelbridge.ui
+
+import androidx.compose.animation.animateContentSize
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Check
+import androidx.compose.material.icons.rounded.ContentCopy
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.draw.scale
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.shishir.modelbridge.core.Store
+import kotlinx.coroutines.launch
+
+val CardShape = RoundedCornerShape(20.dp)
+val FieldShape = RoundedCornerShape(14.dp)
+
+@Composable
+fun mbHaptic(): (HapticFeedbackType) -> Unit {
+    val haptic = LocalHapticFeedback.current
+    val enabled by remember { Store.state }.collectAsState()
+    return { if (enabled.settings.haptics) haptic.performHapticFeedback(it) }
+}
+
+@Composable
+fun MbCard(modifier: Modifier = Modifier, content: @Composable ColumnScope.() -> Unit) {
+    Column(
+        modifier = modifier
+            .fillMaxWidth()
+            .background(MaterialTheme.colorScheme.surface, CardShape)
+            .border(1.dp, MaterialTheme.colorScheme.outlineVariant, CardShape)
+            .padding(16.dp)
+            .animateContentSize(),
+        content = content
+    )
+}
+
+@Composable
+fun SectionHeader(title: String, action: (@Composable () -> Unit)? = null) {
+    Row(Modifier.fillMaxWidth().padding(top = 8.dp, bottom = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+        Text(title, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold,
+            color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.weight(1f))
+        action?.invoke()
+    }
+}
+
+fun statusColor(status: String): Color = when (status) {
+    "Active" -> Accent.green
+    "Cooling Down" -> Accent.amber
+    else -> Color(0xFF71717A)
+}
+
+@Composable
+fun StatusBadge(status: String, modifier: Modifier = Modifier) {
+    val c = statusColor(status)
+    Row(
+        modifier.background(c.copy(alpha = 0.12f), RoundedCornerShape(50))
+            .padding(horizontal = 10.dp, vertical = 4.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Box(Modifier.size(6.dp).background(c, CircleShape))
+        Spacer(Modifier.width(6.dp))
+        Text(status, color = c, fontSize = 11.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
+    }
+}
+
+@Composable
+fun PulsingDot(color: Color, modifier: Modifier = Modifier) {
+    val transition = rememberInfiniteTransition(label = "pulse")
+    val scale by transition.animateFloat(1f, 1.6f, infiniteRepeatable(tween(900), RepeatMode.Reverse), label = "s")
+    val alpha by transition.animateFloat(0.9f, 0.3f, infiniteRepeatable(tween(900), RepeatMode.Reverse), label = "a")
+    Box(modifier.size(12.dp), contentAlignment = Alignment.Center) {
+        Box(Modifier.size(12.dp).scale(scale).alpha(alpha).background(color, CircleShape))
+        Box(Modifier.size(8.dp).background(color, CircleShape))
+    }
+}
+
+@Composable
+fun CopyField(label: String, value: String, modifier: Modifier = Modifier) {
+    val clip = LocalClipboardManager.current
+    val haptic = mbHaptic()
+    val scope = rememberCoroutineScope()
+    var copied by remember { mutableStateOf(false) }
+    Column(modifier.fillMaxWidth().background(MaterialTheme.colorScheme.surfaceVariant, FieldShape).padding(12.dp)) {
+        Text(label.uppercase(), fontSize = 10.sp, fontWeight = FontWeight.SemiBold,
+            color = MaterialTheme.colorScheme.onSurfaceVariant, letterSpacing = 1.sp)
+        Spacer(Modifier.height(4.dp))
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text(value, fontFamily = FontFamily.Monospace, fontSize = 13.sp,
+                color = MaterialTheme.colorScheme.onSurface, maxLines = 1,
+                overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+            Spacer(Modifier.width(8.dp))
+            FilledIconButton(
+                onClick = {
+                    clip.setText(AnnotatedString(value))
+                    haptic(HapticFeedbackType.LongPress)
+                    copied = true
+                    scope.launch { kotlinx.coroutines.delay(1500); copied = false }
+                },
+                modifier = Modifier.size(34.dp),
+                shape = RoundedCornerShape(10.dp),
+                colors = IconButtonDefaults.filledIconButtonColors(
+                    containerColor = MaterialTheme.colorScheme.primary,
+                    contentColor = MaterialTheme.colorScheme.onPrimary
+                )
+            ) {
+                Icon(if (copied) Icons.Rounded.Check else Icons.Rounded.ContentCopy, null, Modifier.size(16.dp))
+            }
+        }
+    }
+}
+
+@Composable
+fun ProviderMark(name: String, modifier: Modifier = Modifier, size: Int = 40) {
+    Box(
+        modifier.size(size.dp).background(MaterialTheme.colorScheme.secondaryContainer, RoundedCornerShape((size / 3).dp)),
+        contentAlignment = Alignment.Center
+    ) {
+        Text(name.take(1).uppercase(), fontWeight = FontWeight.Bold,
+            fontSize = (size / 2.4).sp, color = MaterialTheme.colorScheme.onSecondaryContainer)
+    }
+}
+
+@Composable
+fun EmptyState(icon: ImageVector, title: String, subtitle: String, modifier: Modifier = Modifier) {
+    Column(modifier.fillMaxWidth().padding(vertical = 40.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+        Box(Modifier.size(64.dp).background(MaterialTheme.colorScheme.surfaceVariant, CircleShape), contentAlignment = Alignment.Center) {
+            Icon(icon, null, Modifier.size(28.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+        Spacer(Modifier.height(14.dp))
+        Text(title, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+        Spacer(Modifier.height(4.dp))
+        Text(subtitle, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.padding(horizontal = 32.dp), textAlign = androidx.compose.ui.text.style.TextAlign.Center)
+    }
+}
+
+@Composable
+fun MbField(
+    value: String,
+    onValueChange: (String) -> Unit,
+    label: String,
+    modifier: Modifier = Modifier,
+    singleLine: Boolean = true,
+    placeholder: String = "",
+    visualTransformation: androidx.compose.ui.text.input.VisualTransformation = androidx.compose.ui.text.input.VisualTransformation.None,
+    trailing: (@Composable () -> Unit)? = null
+) {
+    OutlinedTextField(
+        value = value, onValueChange = onValueChange,
+        label = { Text(label, fontSize = 13.sp) },
+        placeholder = if (placeholder.isNotEmpty()) ({ Text(placeholder, fontSize = 13.sp) }) else null,
+        singleLine = singleLine,
+        visualTransformation = visualTransformation,
+        trailingIcon = trailing,
+        shape = FieldShape,
+        textStyle = MaterialTheme.typography.bodyMedium,
+        colors = OutlinedTextFieldDefaults.colors(
+            focusedBorderColor = MaterialTheme.colorScheme.primary,
+            unfocusedBorderColor = MaterialTheme.colorScheme.outline
+        ),
+        modifier = modifier.fillMaxWidth()
+    )
+}
+
+@Composable
+fun StatCard(label: String, value: String, tint: Color, modifier: Modifier = Modifier) {
+    Column(
+        modifier.background(MaterialTheme.colorScheme.surface, CardShape)
+            .border(1.dp, MaterialTheme.colorScheme.outlineVariant, CardShape)
+            .padding(14.dp)
+    ) {
+        Text(value, fontSize = 22.sp, fontWeight = FontWeight.Bold, color = tint, maxLines = 1)
+        Spacer(Modifier.height(2.dp))
+        Text(label, fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1)
+    }
+}

@@ -1,0 +1,148 @@
+package com.shishir.modelbridge.core
+
+import android.content.Context
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
+import kotlinx.serialization.json.Json
+import java.io.File
+import java.net.Inet4Address
+import java.net.NetworkInterface
+
+object Store {
+    private val json = Json { ignoreUnknownKeys = true; encodeDefaults = true; prettyPrint = false }
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private lateinit var file: File
+
+    private val _state = MutableStateFlow(PersistedState())
+    val state: StateFlow<PersistedState> = _state
+
+    fun init(context: Context) {
+        if (::file.isInitialized) return
+        file = File(context.applicationContext.filesDir, "modelbridge_state.json")
+        runCatching {
+            if (file.exists()) _state.value = json.decodeFromString(PersistedState.serializer(), file.readText())
+        }
+        // server cannot survive process death; reset flag
+        _state.update { it.copy(serverRunning = false) }
+    }
+
+    private fun persist() {
+        val snapshot = _state.value
+        scope.launch {
+            runCatching {
+                val tmp = File(file.parentFile, "state.tmp")
+                tmp.writeText(json.encodeToString(PersistedState.serializer(), snapshot))
+                tmp.renameTo(file)
+            }
+        }
+    }
+
+    private fun mutate(block: (PersistedState) -> PersistedState) {
+        _state.update(block)
+        persist()
+    }
+
+    // ---- Keys ----
+    fun upsertKey(entry: ApiKeyEntry) = mutate { s ->
+        val keys = if (s.keys.any { it.id == entry.id }) s.keys.map { if (it.id == entry.id ) entry else it }
+                   else s.keys + entry
+        s.copy(keys = keys)
+    }
+
+    fun deleteKey(id: String) = mutate { s ->
+        s.copy(
+            keys = s.keys.filterNot { it.id == id },
+            profiles = s.profiles.map { p -> p.copy(keyIds = p.keyIds.filterNot { it == id }) }
+        )
+    }
+
+    fun moveKey(id: String, up: Boolean) = mutate { s ->
+        val list = s.keys.toMutableList()
+        val i = list.indexOfFirst { it.id == id }
+        val j = if (up) i - 1 else i + 1
+        if (i < 0 || j < 0 || j >= list.size) return@mutate s
+        val tmp = list[i]; list[i] = list[j]; list[j] = tmp
+        s.copy(keys = list)
+    }
+
+    fun toggleKey(id: String) = mutate { s ->
+        s.copy(keys = s.keys.map { if (it.id == id) it.copy(enabled = !it.enabled) else it })
+    }
+
+    fun setCooldown(id: String, until: Long, reason: String) = mutate { s ->
+        s.copy(keys = s.keys.map {
+            if (it.id == id) it.copy(cooldownUntil = until, cooldownReason = reason) else it
+        })
+    }
+
+    fun clearCooldown(id: String) = setCooldown(id, 0, "")
+
+    fun recordResult(id: String, success: Boolean) = mutate { s ->
+        s.copy(
+            totalRequests = s.totalRequests + 1,
+            keys = s.keys.map {
+                if (it.id != id) it
+                else if (success) it.copy(successCount = it.successCount + 1, lastUsed = System.currentTimeMillis())
+                else it.copy(failCount = it.failCount + 1, lastUsed = System.currentTimeMillis())
+            }
+        )
+    }
+
+    fun recordFailover() = mutate { it.copy(totalFailovers = it.totalFailovers + 1) }
+
+    // ---- Profiles ----
+    fun upsertProfile(p: Profile) = mutate { s ->
+        val list = if (s.profiles.any { it.id == p.id }) s.profiles.map { if (it.id == p.id) p else it }
+                   else s.profiles + p
+        s.copy(profiles = list)
+    }
+
+    fun deleteProfile(id: String) = mutate { s ->
+        s.copy(
+            profiles = s.profiles.filterNot { it.id == id },
+            settings = if (s.settings.defaultProfileId == id) s.settings.copy(defaultProfileId = "") else s.settings
+        )
+    }
+
+    // ---- Settings ----
+    fun updateSettings(block: (AppSettings) -> AppSettings) = mutate { it.copy(settings = block(it.settings)) }
+
+    fun setServerRunning(running: Boolean) = mutate { it.copy(serverRunning = running) }
+
+    // ---- Logs ----
+    fun log(entry: LogEntry) = mutate { s ->
+        s.copy(logs = (listOf(entry) + s.logs).take(300))
+    }
+
+    fun clearLogs() = mutate { it.copy(logs = emptyList()) }
+
+    fun keyStatus(k: ApiKeyEntry, now: Long = System.currentTimeMillis()): String = when {
+        !k.enabled -> "Disabled"
+        k.cooldownUntil > now -> "Cooling Down"
+        else -> "Active"
+    }
+}
+
+object Net {
+    /** Best-effort LAN IPv4 address (Wi-Fi preferred). */
+    fun localIpv4(): String {
+        return runCatching {
+            val ifaces = NetworkInterface.getNetworkInterfaces().toList()
+            val ordered = ifaces.sortedByDescending { it.name.startsWith("wlan") || it.name.startsWith("ap") }
+            for (iface in ordered) {
+                if (!iface.isUp || iface.isLoopback) continue
+                for (addr in iface.inetAddresses.toList()) {
+                    if (addr is Inet4Address && !addr.isLoopbackAddress && addr.isSiteLocalAddress) {
+                        return addr.hostAddress ?: ""
+                    }
+                }
+            }
+            ""
+        }.getOrDefault("")
+    }
+}

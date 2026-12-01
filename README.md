@@ -1,0 +1,153 @@
+<div align="center">
+
+<img src="docs/banner.png" alt="ModelBridge — Turn your Android phone into a local AI API hub" width="100%"/>
+
+# ModelBridge
+
+**Turn your Android phone into a local AI API hub for your PC.**
+
+Store all your AI API keys on your phone, get one local Base URL + API key,
+and never let a rate limit interrupt your coding flow again.
+
+[![Release](https://img.shields.io/github/v/release/Shishir-ip/ModelBridge?style=flat-square&color=111113)](https://github.com/Shishir-ip/ModelBridge/releases/latest)
+[![License](https://img.shields.io/badge/license-MIT-111113?style=flat-square)](LICENSE)
+[![Platform](https://img.shields.io/badge/platform-Android%208%2B-111113?style=flat-square)](https://github.com/Shishir-ip/ModelBridge/releases/latest)
+[![Downloads](https://img.shields.io/github/downloads/Shishir-ip/ModelBridge/total?style=flat-square&color=111113)](https://github.com/Shishir-ip/ModelBridge/releases)
+
+[Download APK](https://github.com/Shishir-ip/ModelBridge/releases/latest) · [Setup](#-setup-2-minutes) · [Supported providers](#-supported-providers) · [Use in your IDE](#-use-it-in-your-ide)
+
+</div>
+
+---
+
+## The problem
+
+Free and rate-limited API keys constantly hit their limits in the middle of a coding session. Your IDE throws errors, your flow dies.
+
+## The fix
+
+ModelBridge keeps **all your keys from all your providers** on your phone and serves them through **one local endpoint** on your Wi-Fi:
+
+```
+Your IDE  ──►  http://192.168.x.x:8080/v1  ──►  Gemini key #1
+   (one Base URL + one local key)                │ 429 rate limit? cooldown + instant switch
+                                                 ▼
+                                              Groq key #2  ──►  OpenRouter key #3  ──►  …
+```
+
+When a key hits a rate limit or fails, ModelBridge **puts it on a temporary cooldown and switches to the next key automatically** — even across providers. Your IDE never sees the error.
+
+## Screenshots
+
+| Home / Server | Key Vault | Profiles | Live Activity |
+|:---:|:---:|:---:|:---:|
+| <img src="docs/screenshots/home.png" width="210"/> | <img src="docs/screenshots/keys.png" width="210"/> | <img src="docs/screenshots/profiles.png" width="210"/> | <img src="docs/screenshots/activity.png" width="210"/> |
+
+Clean black & white Material 3 design · light / dark / auto theme · smooth animations & haptics.
+
+## Features
+
+- **One local endpoint** — Start/Stop toggle, copy-ready Base URL + Local API Key
+- **Multi-key vault** — unlimited keys per provider, each with its own model code, label, enable/disable and manual order
+- **15 provider presets + custom** — Gemini, Groq, OpenRouter, OpenAI, Anthropic, Mistral, DeepSeek, Together, Cerebras, xAI, Fireworks, SambaNova, Perplexity, GitHub Models, or any OpenAI-compatible host
+- **Automatic real-time failover** — 429/5xx/network errors trigger cooldown + instant switch; auth errors cool down longer; configurable timers
+- **API profiles** — expose a model name like `mb-coder` backed by your chosen keys in your chosen order
+- **Live status** — active / cooling-down / disabled badges, per-key success & fail counts, request feed with latency, 15-minute activity chart
+- **Speaks 3 client protocols** — OpenAI, Anthropic and Gemini request/response formats, with streaming (SSE) and tool/function calling translated across all of them
+- **Reliable background server** — foreground service + persistent notification, wake lock & Wi-Fi lock, survives screen-off
+- **In-app updates** — checks GitHub releases, shows what's new, downloads with progress and installs
+- **Test button** — verify any key + model straight from the vault
+
+## Setup (2 minutes)
+
+1. **Install** — download `ModelBridge-vX.Y.Z.apk` from [Releases](https://github.com/Shishir-ip/ModelBridge/releases/latest) and open it (allow install from unknown sources if asked).
+2. **Add keys** — open **Keys → Add key**, pick a provider, paste your API key, set the model code. Add as many as you like. Use **Test** to verify.
+3. **Start the server** — flip the toggle on **Home**.
+4. **Copy** the Base URL and Local API Key into your computer's app. Both devices must be on the **same Wi-Fi**.
+
+> Tip: Settings → *Disable battery optimization* so Android never kills the server while your screen is off.
+
+## Use it in your IDE
+
+Any app that supports a custom OpenAI-compatible endpoint works. Use the **Base URL** and **Local API Key** shown in the app.
+
+**Cursor / Windsurf / any OpenAI-compatible settings**
+```
+Base URL: http://192.168.x.x:8080/v1
+API Key:  mb-xxxxxxxxxxxxxxxxxxxxxxxx
+Model:    modelbridge        (or your profile's model name, e.g. mb-coder)
+```
+
+**Continue (config.yaml)**
+```yaml
+models:
+  - name: ModelBridge
+    provider: openai
+    model: mb-coder
+    apiBase: http://192.168.x.x:8080/v1
+    apiKey: mb-xxxxxxxxxxxxxxxxxxxxxxxx
+```
+
+**Cline / Roo Code** → API Provider: *OpenAI Compatible* → same Base URL + key.
+
+**Claude Code (Anthropic protocol)**
+```bash
+set ANTHROPIC_BASE_URL=http://192.168.x.x:8080
+set ANTHROPIC_AUTH_TOKEN=mb-xxxxxxxxxxxxxxxxxxxxxxxx
+claude
+```
+
+**Gemini SDKs** → point the client at `http://192.168.x.x:8080` with the local key (`x-goog-api-key` or `?key=`).
+
+### Endpoints
+
+| Endpoint | Protocol |
+|---|---|
+| `POST /v1/chat/completions` | OpenAI (stream + tools) |
+| `POST /v1/completions` | OpenAI legacy |
+| `GET /v1/models` | OpenAI model list |
+| `POST /v1/embeddings` | OpenAI-compatible passthrough |
+| `POST /v1/messages` | Anthropic (stream + tools) |
+| `POST /v1beta/models/{model}:generateContent` | Gemini |
+| `POST /v1beta/models/{model}:streamGenerateContent?alt=sse` | Gemini streaming |
+| `GET /health` | status |
+
+## Supported providers
+
+| Preset | Protocol | Get a key |
+|---|---|---|
+| Google Gemini (AI Studio) | Gemini | [aistudio.google.com/apikey](https://aistudio.google.com/apikey) |
+| Groq | OpenAI | [console.groq.com/keys](https://console.groq.com/keys) |
+| OpenRouter | OpenAI | [openrouter.ai/keys](https://openrouter.ai/keys) |
+| OpenAI | OpenAI | [platform.openai.com/api-keys](https://platform.openai.com/api-keys) |
+| Anthropic | Anthropic | [console.anthropic.com](https://console.anthropic.com/settings/keys) |
+| Mistral · DeepSeek · Together · Cerebras · xAI · Fireworks · SambaNova · Perplexity · GitHub Models | OpenAI | in-app links |
+| **Custom** | OpenAI / Gemini / Anthropic | any base URL |
+
+## How failover works
+
+1. Request arrives → keys are tried in vault order (or profile order), skipping disabled & cooling keys.
+2. `429` → cooldown (honors `Retry-After`, default 60 s) · `401/403` → 10 min · `5xx`/network → 30 s. All configurable.
+3. Next key takes over instantly — the response completes normally, streaming included.
+4. Everything is logged live: success, switch, error, latency.
+
+## Privacy
+
+Your provider keys **never leave your phone**. ModelBridge has no analytics, no accounts, no cloud. The server only listens on your local network and requires the local API key.
+
+## Build from source
+
+Requirements: JDK 17, Android SDK (platform 35).
+
+```bash
+git clone https://github.com/Shishir-ip/ModelBridge.git
+cd ModelBridge
+# point local.properties at your SDK:  sdk.dir=C\:\\path\\to\\Android\\SDK
+./gradlew :app:assembleRelease :app:testReleaseUnitTest
+```
+
+Unit tests cover the OpenAI ↔ Gemini ↔ Anthropic translation layer, including tool calling and streaming.
+
+## License
+
+[MIT](LICENSE) © Shishir
