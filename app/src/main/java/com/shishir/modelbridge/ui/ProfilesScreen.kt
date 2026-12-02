@@ -88,9 +88,7 @@ fun ProfilesScreen() {
             containerColor = MaterialTheme.colorScheme.primary,
             contentColor = MaterialTheme.colorScheme.onPrimary
         ) {
-            Icon(Icons.Rounded.Add, null)
-            Spacer(Modifier.width(6.dp))
-            Text("New profile", Modifier.padding(end = 6.dp), fontWeight = FontWeight.SemiBold)
+            Icon(Icons.Rounded.Add, "New profile")
         }
     }
 
@@ -111,7 +109,7 @@ fun ProfileEditorSheet(initial: Profile?, onDismiss: () -> Unit) {
 
     ModalBottomSheet(onDismissRequest = onDismiss, containerColor = MaterialTheme.colorScheme.surface,
         shape = RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp)) {
-        Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(horizontal = 20.dp).padding(bottom = 32.dp)) {
+        Column(Modifier.fillMaxWidth().imePadding().verticalScroll(rememberScrollState()).padding(horizontal = 20.dp).padding(bottom = 32.dp)) {
             Text(if (initial == null) "New profile" else "Edit profile",
                 style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
             Spacer(Modifier.height(16.dp))

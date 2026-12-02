@@ -60,6 +60,7 @@ Clean black & white Material 3 design · light / dark / auto theme · smooth ani
 - **Live status** — active / cooling-down / disabled badges, per-key success & fail counts, request feed with latency, 15-minute activity chart
 - **Speaks 3 client protocols** — OpenAI, Anthropic and Gemini request/response formats, with streaming (SSE) and tool/function calling translated across all of them
 - **Reliable background server** — foreground service + persistent notification, wake lock & Wi-Fi lock, survives screen-off
+- **Quick Settings tile** — toggle the local server straight from the notification shade, no need to open the app
 - **In-app updates** — checks GitHub releases, shows what's new, downloads with progress and installs
 - **Test button** — verify any key + model straight from the vault
 

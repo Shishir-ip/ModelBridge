@@ -9,12 +9,23 @@ import org.junit.Test
 class VoiceTyperTest {
 
     @Test
-    fun visualizerLevelMatchesOmniScribeNormalization() {
+    fun visualizerLevelIsDbScaledAndMonotonic() {
         assertEquals(0f, VoiceTyper.levelFromAmplitude(0), 0.0001f)
-        // rms/32768 * 14
-        assertEquals(0.5f, VoiceTyper.levelFromAmplitude(1170), 0.01f)
-        assertEquals(1f, VoiceTyper.levelFromAmplitude(32767), 0.0001f)
-        assertTrue(VoiceTyper.levelFromAmplitude(2000) in 0f..1f)
+        assertEquals(0f, VoiceTyper.levelFromAmplitude(-5), 0.0001f)
+        // -50 dB floor → 0, full scale → ~1
+        assertEquals(0f, VoiceTyper.levelFromAmplitude(104), 0.02f)   // ~ -50 dB
+        assertEquals(1f, VoiceTyper.levelFromAmplitude(32767), 0.001f)
+        // normal speech (~3000) must NOT saturate — bars stay dynamic
+        val speech = VoiceTyper.levelFromAmplitude(3000)
+        assertTrue(speech in 0.4f..0.8f)
+        // monotonic across the range
+        var prev = -1f
+        for (amp in intArrayOf(0, 200, 1000, 3000, 8000, 16000, 32767)) {
+            val v = VoiceTyper.levelFromAmplitude(amp)
+            assertTrue(v in 0f..1f)
+            assertTrue(v >= prev)
+            prev = v
+        }
     }
 
     @Test

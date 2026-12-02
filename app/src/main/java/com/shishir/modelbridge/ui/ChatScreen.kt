@@ -40,17 +40,20 @@ import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalClipboardManager
@@ -310,6 +313,8 @@ private fun SessionListView(onOpen: (String) -> Unit, onOpenKeys: () -> Unit) {
         var name by remember { mutableStateOf("") }
         AlertDialog(
             onDismissRequest = { showNewProject = false },
+            modifier = Modifier.imePadding(),
+            properties = DialogProperties(decorFitsSystemWindows = false),
             title = { Text("New project") },
             text = { MbField(name, { name = it }, "Project name", placeholder = "e.g. Website redesign") },
             confirmButton = {
@@ -328,6 +333,8 @@ private fun SessionListView(onOpen: (String) -> Unit, onOpenKeys: () -> Unit) {
         var name by remember(p.id) { mutableStateOf(p.name) }
         AlertDialog(
             onDismissRequest = { manageProject = null },
+            modifier = Modifier.imePadding(),
+            properties = DialogProperties(decorFitsSystemWindows = false),
             title = { Text("Project") },
             text = { MbField(name, { name = it }, "Project name") },
             confirmButton = {
@@ -353,6 +360,8 @@ private fun SessionListView(onOpen: (String) -> Unit, onOpenKeys: () -> Unit) {
         var name by remember(s.id) { mutableStateOf(s.title) }
         AlertDialog(
             onDismissRequest = { renameSession = null },
+            modifier = Modifier.imePadding(),
+            properties = DialogProperties(decorFitsSystemWindows = false),
             title = { Text("Rename chat") },
             text = { MbField(name, { name = it }, "Title") },
             confirmButton = {
@@ -445,6 +454,7 @@ private fun ConversationView(session: ChatSession, onBack: () -> Unit, onOpenKey
     val typer = remember { VoiceTyper(context) }
 
     val webViewRef = remember { mutableStateOf<WebView?>(null) }
+    var webReady by remember { mutableStateOf(false) }
     val lastRender = remember { mutableLongStateOf(0L) }
     val lastSave = remember { mutableLongStateOf(0L) }
     val assetLoader = remember {
@@ -606,11 +616,11 @@ private fun ConversationView(session: ChatSession, onBack: () -> Unit, onOpenKey
         else micPermission.launch(android.Manifest.permission.RECORD_AUDIO)
     }
 
-    // smooth decay of the visualizer bars
+    // smooth decay of the visualizer bars between real amplitude samples
     LaunchedEffect(voiceMode) {
         while (voiceMode == 1) {
             delay(70)
-            rmsHistory = rmsHistory.map { it * 0.82f }
+            rmsHistory = rmsHistory.map { it * 0.88f }
         }
     }
 
@@ -761,14 +771,15 @@ private fun ConversationView(session: ChatSession, onBack: () -> Unit, onOpenKey
                             }
                             override fun onPageFinished(view: WebView, url: String?) {
                                 render(force = true, final = true)
+                                webReady = true
                                 mainHandler.postDelayed({ render(force = true, final = !streaming) }, 600)
                             }
                         }
-                        loadUrl("https://appassets.androidplatform.net/assets/chat/renderer.html")
+                        loadUrl("https://appassets.androidplatform.net/assets/chat/renderer.html?theme=${if (dark) "dark" else "light"}")
                         webViewRef.value = this
                     }
                 },
-                modifier = Modifier.fillMaxSize()
+                modifier = Modifier.fillMaxSize().alpha(if (webReady) 1f else 0f)
             )
             // native empty state — no blank/white screen on a fresh chat
             if (messages.isEmpty() && !streaming) {
@@ -803,39 +814,6 @@ private fun ConversationView(session: ChatSession, onBack: () -> Unit, onOpenKey
                     Icon(Icons.Rounded.Refresh, null, Modifier.size(14.dp))
                     Spacer(Modifier.width(6.dp))
                     Text("Regenerate", fontSize = 12.sp)
-                }
-            }
-        }
-
-        // ---- pending attachments ----
-        AnimatedVisibility(visible = pendingAtt.isNotEmpty()) {
-            LazyRow(
-                Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp),
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                items(pendingAtt) { att ->
-                    Box {
-                        if (att.thumb != null) {
-                            Image(att.thumb, att.name, Modifier.size(56.dp).background(MaterialTheme.colorScheme.surfaceVariant, RoundedCornerShape(12.dp)),
-                                contentScale = androidx.compose.ui.layout.ContentScale.Crop)
-                        } else {
-                            Row(Modifier.background(MaterialTheme.colorScheme.surfaceVariant, RoundedCornerShape(12.dp))
-                                .padding(horizontal = 12.dp, vertical = 10.dp).widthIn(max = 160.dp),
-                                verticalAlignment = Alignment.CenterVertically) {
-                                Icon(Icons.Rounded.Description, null, Modifier.size(16.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
-                                Spacer(Modifier.width(6.dp))
-                                Text(att.name, fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                            }
-                        }
-                        Box(
-                            Modifier.align(Alignment.TopEnd).offset(x = 4.dp, y = (-4).dp)
-                                .size(18.dp).background(MaterialTheme.colorScheme.error, CircleShape)
-                                .clickable { pendingAtt = pendingAtt - att },
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Icon(Icons.Rounded.Close, "Remove", Modifier.size(11.dp), tint = MaterialTheme.colorScheme.onError)
-                        }
-                    }
                 }
             }
         }
@@ -896,54 +874,100 @@ private fun ConversationView(session: ChatSession, onBack: () -> Unit, onOpenKey
                     }
                 }
                 else -> {
-                    Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp), verticalAlignment = Alignment.Bottom) {
-                        Box {
-                            FilledIconButton(
-                                onClick = { haptic(HapticFeedbackType.TextHandleMove); attachMenu = true },
-                                enabled = !streaming,
-                                modifier = Modifier.size(48.dp), shape = RoundedCornerShape(14.dp),
-                                colors = IconButtonDefaults.filledIconButtonColors(
-                                    containerColor = MaterialTheme.colorScheme.surfaceVariant,
-                                    contentColor = MaterialTheme.colorScheme.onSurface)
-                            ) { Icon(Icons.Rounded.Add, "Attach", Modifier.size(22.dp)) }
-                            DropdownMenu(expanded = attachMenu, onDismissRequest = { attachMenu = false }) {
-                                DropdownMenuItem(text = { Text("Photo / image", fontSize = 13.sp) },
-                                    leadingIcon = { Icon(Icons.Rounded.Image, null, Modifier.size(16.dp)) },
-                                    onClick = {
-                                        attachMenu = false
-                                        pickImage.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
-                                    })
-                                DropdownMenuItem(text = { Text("File (text, code, md, csv…)", fontSize = 13.sp) },
-                                    leadingIcon = { Icon(Icons.Rounded.Description, null, Modifier.size(16.dp)) },
-                                    onClick = { attachMenu = false; pickFile.launch(arrayOf("*/*")) })
+                    // ChatGPT-style composer: one rounded pill, attachments inside,
+                    // "+" bottom-left, mic + send bottom-right (mic never disappears).
+                    Surface(
+                        shape = RoundedCornerShape(26.dp),
+                        color = MaterialTheme.colorScheme.surfaceVariant,
+                        modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp)
+                    ) {
+                        Column(Modifier.padding(6.dp)) {
+                            if (pendingAtt.isNotEmpty()) {
+                                LazyRow(
+                                    Modifier.fillMaxWidth().padding(start = 8.dp, end = 8.dp, top = 6.dp, bottom = 2.dp),
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    items(pendingAtt) { att ->
+                                        Box {
+                                            if (att.thumb != null) {
+                                                Image(att.thumb, att.name,
+                                                    Modifier.size(56.dp).background(MaterialTheme.colorScheme.surface, RoundedCornerShape(12.dp)),
+                                                    contentScale = androidx.compose.ui.layout.ContentScale.Crop)
+                                            } else {
+                                                Row(Modifier.background(MaterialTheme.colorScheme.surface, RoundedCornerShape(12.dp))
+                                                    .padding(horizontal = 12.dp, vertical = 10.dp).widthIn(max = 160.dp),
+                                                    verticalAlignment = Alignment.CenterVertically) {
+                                                    Icon(Icons.Rounded.Description, null, Modifier.size(16.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                                                    Spacer(Modifier.width(6.dp))
+                                                    Text(att.name, fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                                }
+                                            }
+                                            Box(
+                                                Modifier.align(Alignment.TopEnd).offset(x = 4.dp, y = (-4).dp)
+                                                    .size(18.dp).background(MaterialTheme.colorScheme.error, CircleShape)
+                                                    .clickable { pendingAtt = pendingAtt - att },
+                                                contentAlignment = Alignment.Center
+                                            ) {
+                                                Icon(Icons.Rounded.Close, "Remove", Modifier.size(11.dp), tint = MaterialTheme.colorScheme.onError)
+                                            }
+                                        }
+                                    }
+                                }
                             }
-                        }
-                        Spacer(Modifier.width(8.dp))
-                        OutlinedTextField(
-                            value = input, onValueChange = { input = it },
-                            placeholder = { Text("Message…", fontSize = 14.sp) },
-                            maxLines = 5, shape = FieldShape,
-                            textStyle = MaterialTheme.typography.bodyMedium,
-                            modifier = Modifier.weight(1f)
-                        )
-                        Spacer(Modifier.width(8.dp))
-                        if (input.isBlank() && pendingAtt.isEmpty()) {
-                            FilledIconButton(
-                                onClick = { onMicTap() },
-                                enabled = !streaming,
-                                modifier = Modifier.size(48.dp), shape = RoundedCornerShape(14.dp),
-                                colors = IconButtonDefaults.filledIconButtonColors(
-                                    containerColor = MaterialTheme.colorScheme.surfaceVariant,
-                                    contentColor = MaterialTheme.colorScheme.onSurface)
-                            ) { Icon(Icons.Rounded.Mic, "Voice typing", Modifier.size(22.dp)) }
-                        } else {
-                            FilledIconButton(
-                                onClick = { if (streaming) { haptic(HapticFeedbackType.LongPress); engine?.cancel() } else send() },
-                                enabled = streaming || input.isNotBlank() || pendingAtt.isNotEmpty(),
-                                modifier = Modifier.size(48.dp), shape = RoundedCornerShape(14.dp)
-                            ) {
-                                Icon(if (streaming) Icons.Rounded.Stop else Icons.Rounded.Send,
-                                    if (streaming) "Stop" else "Send", Modifier.size(20.dp))
+                            BasicTextField(
+                                value = input, onValueChange = { input = it },
+                                maxLines = 5,
+                                textStyle = MaterialTheme.typography.bodyLarge.copy(color = MaterialTheme.colorScheme.onSurface),
+                                cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
+                                modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp),
+                                decorationBox = { inner ->
+                                    Box {
+                                        if (input.isEmpty()) {
+                                            Text("Ask anything", fontSize = 15.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                        }
+                                        inner()
+                                    }
+                                }
+                            )
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Box {
+                                    IconButton(
+                                        onClick = { haptic(HapticFeedbackType.TextHandleMove); attachMenu = true },
+                                        enabled = !streaming,
+                                        modifier = Modifier.size(40.dp)
+                                    ) { Icon(Icons.Rounded.Add, "Attach", Modifier.size(24.dp), tint = MaterialTheme.colorScheme.onSurface) }
+                                    DropdownMenu(expanded = attachMenu, onDismissRequest = { attachMenu = false }) {
+                                        DropdownMenuItem(text = { Text("Photo / image", fontSize = 13.sp) },
+                                            leadingIcon = { Icon(Icons.Rounded.Image, null, Modifier.size(16.dp)) },
+                                            onClick = {
+                                                attachMenu = false
+                                                pickImage.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
+                                            })
+                                        DropdownMenuItem(text = { Text("File (text, code, md, csv…)", fontSize = 13.sp) },
+                                            leadingIcon = { Icon(Icons.Rounded.Description, null, Modifier.size(16.dp)) },
+                                            onClick = { attachMenu = false; pickFile.launch(arrayOf("*/*")) })
+                                    }
+                                }
+                                Spacer(Modifier.weight(1f))
+                                if (!streaming) {
+                                    IconButton(onClick = { onMicTap() }, modifier = Modifier.size(40.dp)) {
+                                        Icon(Icons.Rounded.Mic, "Voice typing", Modifier.size(22.dp), tint = MaterialTheme.colorScheme.onSurface)
+                                    }
+                                    Spacer(Modifier.width(4.dp))
+                                }
+                                if (streaming || input.isNotBlank() || pendingAtt.isNotEmpty()) {
+                                    FilledIconButton(
+                                        onClick = { if (streaming) { haptic(HapticFeedbackType.LongPress); engine?.cancel() } else send() },
+                                        enabled = streaming || input.isNotBlank() || pendingAtt.isNotEmpty(),
+                                        modifier = Modifier.size(40.dp), shape = CircleShape,
+                                        colors = IconButtonDefaults.filledIconButtonColors(
+                                            containerColor = MaterialTheme.colorScheme.primary,
+                                            contentColor = MaterialTheme.colorScheme.onPrimary)
+                                    ) {
+                                        Icon(if (streaming) Icons.Rounded.Stop else Icons.Rounded.ArrowUpward,
+                                            if (streaming) "Stop" else "Send", Modifier.size(20.dp))
+                                    }
+                                }
                             }
                         }
                     }
@@ -957,6 +981,8 @@ private fun ConversationView(session: ChatSession, onBack: () -> Unit, onOpenKey
         var prompt by remember(session.id) { mutableStateOf(session.systemPrompt) }
         AlertDialog(
             onDismissRequest = { showSystem = false },
+            modifier = Modifier.imePadding(),
+            properties = DialogProperties(decorFitsSystemWindows = false),
             title = { Text("System prompt") },
             text = {
                 Column {
@@ -981,6 +1007,8 @@ private fun ConversationView(session: ChatSession, onBack: () -> Unit, onOpenKey
         var name by remember(session.id) { mutableStateOf(title) }
         AlertDialog(
             onDismissRequest = { showRename = false },
+            modifier = Modifier.imePadding(),
+            properties = DialogProperties(decorFitsSystemWindows = false),
             title = { Text("Rename chat") },
             text = { MbField(name, { name = it }, "Title") },
             confirmButton = {

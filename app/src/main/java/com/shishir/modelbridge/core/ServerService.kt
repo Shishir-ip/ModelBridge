@@ -13,6 +13,8 @@ import android.net.wifi.WifiManager
 import android.os.Build
 import android.os.IBinder
 import android.os.PowerManager
+import android.content.ComponentName
+import android.service.quicksettings.TileService
 import androidx.core.app.NotificationCompat
 import com.shishir.modelbridge.MainActivity
 import com.shishir.modelbridge.R
@@ -67,9 +69,11 @@ class ServerService : Service() {
             Store.log(LogEntry(type = LogType.INFO, message = "Server started on port $boundPort"))
             getSystemService(NotificationManager::class.java).notify(NOTIF_ID, buildNotification(urlFor(boundPort)))
             acquireLocks()
+            syncTile()
         } catch (e: Exception) {
             Store.log(LogEntry(type = LogType.ERROR, message = "Server failed to start: ${e.message}"))
             Store.setServerRunning(false)
+            syncTile()
             stopSelf()
         }
         return START_STICKY
@@ -145,7 +149,15 @@ class ServerService : Service() {
         wifiLock = null
         Store.setServerRunning(false)
         Store.log(LogEntry(type = LogType.INFO, message = "Server stopped"))
+        syncTile()
         super.onDestroy()
+    }
+
+    /** Refresh the Quick Settings tile so it always shows the real server state. */
+    private fun syncTile() {
+        runCatching {
+            TileService.requestListeningState(this, ComponentName(this, ServerTileService::class.java))
+        }
     }
 
     companion object {

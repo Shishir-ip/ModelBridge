@@ -93,16 +93,16 @@ class VoiceTyper(private val context: Context) {
         outFile = f
         startedAt = System.currentTimeMillis()
         listening = true
-        // Live visualizer: same normalization as OmniScribe (rms/32768 * 14, capped at 1).
+        // Live visualizer: real peak amplitude from the recorder, dB-scaled.
         val poll = object : Runnable {
             override fun run() {
                 val rec = recorder ?: return
                 val amp = runCatching { rec.maxAmplitude }.getOrDefault(0)
                 onRms(levelFromAmplitude(amp))
-                main.postDelayed(this, 50)
+                main.postDelayed(this, 40)
             }
         }
-        main.postDelayed(poll, 50)
+        main.postDelayed(poll, 40)
         pollRunnable = poll
         return true
     }
@@ -305,8 +305,15 @@ class VoiceTyper(private val context: Context) {
             else -> "whisper-1"
         }
 
-        /** OmniScribe visualizer normalization: rms/32768 × 14, capped at 1. */
-        fun levelFromAmplitude(amp: Int): Float =
-            (amp / 32768f * 14f).coerceIn(0f, 1f)
+        /**
+         * Perceptual (dB-scale) level from the recorder's peak amplitude.
+         * Linear scaling saturates at normal speech volume and freezes the
+         * visualizer; mapping -50 dB…0 dB to 0…1 keeps bars moving with the voice.
+         */
+        fun levelFromAmplitude(amp: Int): Float {
+            if (amp <= 0) return 0f
+            val db = 20f * kotlin.math.log10(amp / 32768f)
+            return ((db + 50f) / 50f).coerceIn(0f, 1f)
+        }
     }
 }

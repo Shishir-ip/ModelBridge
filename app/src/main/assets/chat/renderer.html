@@ -3,6 +3,14 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1">
+<script>
+// Apply the requested theme before first paint — no white flash in dark mode.
+(function(){
+  var d = /[?&]theme=dark/.test(location.search);
+  window.__mbDark = d;
+  document.documentElement.style.background = d ? '#09090B' : '#FAFAFA';
+})();
+</script>
 <style>
 :root{
   --bg:#FAFAFA; --fg:#111113; --muted:#52525B; --card:#FFFFFF; --border:#E4E4E7;
@@ -90,6 +98,7 @@ window.MathJax = {
 <script src="tex-svg.js"></script>
 </head>
 <body data-theme="light">
+<script>document.body.setAttribute('data-theme', window.__mbDark ? 'dark' : 'light');</script>
 <div id="chat"></div>
 <script>
 (function(){
