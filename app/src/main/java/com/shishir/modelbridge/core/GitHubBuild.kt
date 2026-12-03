@@ -1,6 +1,7 @@
 package com.shishir.modelbridge.core
 
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.add
 import kotlinx.serialization.json.buildJsonObject
@@ -44,6 +45,7 @@ class GitHubBuild(
             "POST" -> rb.post((body ?: "{}").toRequestBody("application/json".toMediaType()))
             "PATCH" -> rb.patch((body ?: "{}").toRequestBody("application/json".toMediaType()))
             "PUT" -> rb.put((body ?: "{}").toRequestBody("application/json".toMediaType()))
+            "DELETE" -> rb.delete()
         }
         val resp = client.newCall(rb.build()).execute()
         return resp.use { it.code to (it.body?.string() ?: "") }
@@ -128,6 +130,14 @@ jobs:
 
         fun sanitizeRepoName(name: String): String =
             name.trim().lowercase().replace(Regex("[^A-Za-z0-9._-]"), "-").trim('-').ifEmpty { "agent-app" }.take(90)
+
+        /** Accept "owner/repo", a github.com URL, or a .git-suffixed URL; return canonical owner/repo or null. */
+        fun parseOwnerRepo(s: String): String? {
+            val t = s.trim().removePrefix("https://").removePrefix("http://").removePrefix("www.")
+                .removePrefix("github.com/").removeSuffix(".git").trim('/')
+            val parts = t.split('/')
+            return if (parts.size == 2 && parts.all { it.isNotBlank() && !it.contains(' ') }) t else null
+        }
     }
 
     /**
@@ -166,6 +176,69 @@ jobs:
         if (first.first == 409 && ensureInitialized(owner, repo, branch) == null)
             return api("POST", "/repos/$owner/$repo/git/blobs", payload)
         return first
+    }
+
+    /**
+     * Publish a GitHub Release and attach the APK as a downloadable asset; optionally make the
+     * repo public so the download link works without a GitHub login. Blocking; run on IO.
+     * Reuses an existing release for the same tag (replacing a same-named asset).
+     */
+    fun release(ownerRepo: String, tag: String, title: String, notes: String, asset: File?,
+                makePublic: Boolean, status: (String) -> Unit): String {
+        if (token.isBlank()) return "Error: no GitHub token configured. Ask the user to connect GitHub in Settings → Agent."
+        val repo = parseOwnerRepo(ownerRepo) ?: return "Error: invalid repository '$ownerRepo' (expected owner/name)."
+        try {
+            if (makePublic) {
+                status("Making repository public…")
+                val (pc, pb) = api("PATCH", "/repos/$repo", buildJsonObject { put("private", false) }.toString())
+                if (pc != 200) return "Error: could not make repo public (HTTP $pc): ${apiError(pb)}"
+            }
+            status("Creating release $tag…")
+            var (code, body) = api("POST", "/repos/$repo/releases",
+                buildJsonObject {
+                    put("tag_name", tag); put("name", title.ifBlank { tag })
+                    put("body", notes); put("draft", false); put("prerelease", false)
+                }.toString())
+            if (code == 422) {
+                val (gc, gb) = api("GET", "/repos/$repo/releases/tags/$tag")
+                if (gc != 200) return "Error: release for $tag already exists but could not be read (HTTP $gc): ${apiError(gb)}"
+                code = 200; body = gb
+            }
+            if (code != 201 && code != 200) return "Error: could not create release (HTTP $code): ${apiError(body)}"
+            val rel = obj(body)
+            val relId = rel["id"]?.jsonPrimitive?.content ?: return "Error: release id missing."
+            val htmlUrl = rel["html_url"]?.jsonPrimitive?.content ?: "https://github.com/$repo/releases/tag/$tag"
+            var assetUrl = ""
+            if (asset != null && asset.isFile) {
+                status("Uploading ${asset.name} to the release…")
+                val (_, ab) = api("GET", "/repos/$repo/releases/$relId/assets")
+                val existing = runCatching { json.parseToJsonElement(ab).jsonArray }.getOrDefault(JsonArray(emptyList()))
+                for (a in existing.map { it.jsonObject }) {
+                    if (a["name"]?.jsonPrimitive?.content == asset.name) {
+                        val aid = a["id"]?.jsonPrimitive?.content ?: continue
+                        api("DELETE", "/repos/$repo/releases/assets/$aid")
+                    }
+                }
+                val upload = Request.Builder()
+                    .url("https://uploads.github.com/repos/$repo/releases/$relId/assets?name=" +
+                        java.net.URLEncoder.encode(asset.name, "UTF-8"))
+                    .header("Authorization", "Bearer $token")
+                    .header("Accept", "application/vnd.github+json")
+                    .header("User-Agent", "ModelBridge-Agent")
+                    .post(asset.readBytes().toRequestBody("application/vnd.android.package-archive".toMediaType()))
+                    .build()
+                val (uc, ub) = client.newCall(upload).execute().use { it.code to (it.body?.string() ?: "") }
+                if (uc != 201) return "Error: asset upload failed (HTTP $uc): ${apiError(ub)}"
+                assetUrl = obj(ub)["browser_download_url"]?.jsonPrimitive?.content ?: ""
+            }
+            return "Release published: $htmlUrl" +
+                (if (assetUrl.isNotEmpty()) " — direct APK download: $assetUrl" else "") +
+                (if (makePublic) " (repo is public: the link downloads without any login)."
+                 else " (repo stays private: downloading requires a GitHub login).") +
+                " Give the user these links in your final message; the APK is also installable from the artifact card."
+        } catch (e: Exception) {
+            return "Error: ${e.message ?: e.javaClass.simpleName}"
+        }
     }
 
     /** Blocking; run on IO. [status] receives human-readable progress lines. */

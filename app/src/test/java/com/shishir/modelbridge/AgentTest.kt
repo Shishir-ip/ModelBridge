@@ -155,6 +155,15 @@ class AgentTest {
         assertTrue(GitHubBuild.WORKFLOW_YAML.contains("upload-artifact"))
     }
 
+    @Test fun ownerRepoParse() {
+        assertEquals("Shishir-ip/flashlight-app", GitHubBuild.parseOwnerRepo("https://github.com/Shishir-ip/flashlight-app"))
+        assertEquals("Shishir-ip/flashlight-app", GitHubBuild.parseOwnerRepo("Shishir-ip/flashlight-app"))
+        assertEquals("Shishir-ip/flashlight-app", GitHubBuild.parseOwnerRepo("github.com/Shishir-ip/flashlight-app.git"))
+        assertNull(GitHubBuild.parseOwnerRepo("flashlight-app"))
+        assertNull(GitHubBuild.parseOwnerRepo(""))
+        assertNull(GitHubBuild.parseOwnerRepo("a/b/c"))
+    }
+
     @Test fun tokenScopeCheck() {
         // Fine-grained tokens send no scope header → nothing reported.
         assertEquals(emptyList<String>(), GitHubBuild.missingBuildScopes(""))

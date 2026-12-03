@@ -90,12 +90,13 @@ The **Chat** tab is a full AI chat client powered by the same key vault:
 
 The **Agent** tab works like Codex / Claude Code: you give it a task in plain language and it autonomously plans, acts, and delivers — using your key vault with the same zero-interruption failover.
 
-- **Tool loop** — the agent calls real tools step by step: `set_plan`, `web_search`, `web_fetch`, `write_file`, `edit_file`, `read_file`, `list_files`, `delete_file`, `make_pdf`, `make_docx`, `github_build`. Every call shows as an expandable card with its arguments and result, plus a live plan checklist.
+- **Tool loop** — the agent calls real tools step by step: `set_plan`, `web_search`, `web_fetch`, `write_file`, `edit_file`, `read_file`, `list_files`, `delete_file`, `make_pdf`, `make_docx`, `github_build`, `github_release`. Every call shows as an expandable card with its arguments and result, plus a live plan checklist.
 - **Web research** — `web_search` (DuckDuckGo, no key needed) and `web_fetch` (readable text extraction) run as background HTTP calls; no browser pops up.
 - **Real files on your phone** — projects are created/edited in a workspace you can browse in-app (syntax-highlighted editor), export as ZIP, or share.
 - **Documents, fully on-device** — ask for *"a paper on Bangladesh rivers in PDF"* and it researches, writes, and generates a real formatted **PDF** (Android `PdfDocument`), **DOCX** (valid Word XML), or **TXT/Markdown** — no cloud build needed.
 - **Live HTML preview** — generated web projects run in the built-in WebView.
 - **Signed APK builds** — for *"build me an Android app"*, the agent writes the whole project, pushes it to a private GitHub repo, and triggers a **GitHub Actions** workflow that compiles and signs the APK; ModelBridge polls, downloads the artifact, and pops the installer. One-time setup: **Settings → Agent → Connect GitHub** with a classic token (`repo` + `workflow` scopes). The token is verified on connect (account + scopes) and the connection stays active until you press Disconnect.
+- **One prompt → app → release → install** — `github_release` publishes a GitHub Release on the built repo, attaches the APK as a download asset, and can make the repo public so the link works without login. The agent finishes with the release page link, a direct APK download link, and the Install card — no manual git commands or website clicks needed.
 - **Key rotation mid-task** — if a key hits its rate limit while the agent is thinking or writing, it switches to the next key (even cross-provider) and keeps going. The answer badge shows which key responded and how many switches happened.
 
 | Task | Needs GitHub? |

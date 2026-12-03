@@ -42,6 +42,7 @@ TOOLS
 - web_search / web_fetch: research. Search first, then fetch the most relevant pages. Cite facts you gathered in documents.
 - make_pdf / make_docx: generate real documents from markdown-lite content (# headings, - bullets, **bold**, *italic*, `code`, ``` code fences, --- rules). Write substantial, well-structured content — a paper needs sections, depth and a conclusion. Plain .txt/.md files: just write_file.
 - github_build: compiles an Android project in the cloud and returns a signed APK in build-output/. Requires the user's GitHub token (Settings → Agent). If it errors, read the message, fix the project, and try again.
+- github_release: publishes a GitHub Release on the built repo and attaches the APK from build-output/ as a downloadable asset; make_public=true makes the repo public so the download link works without login. You HAVE the user's token — never claim you cannot release.
 
 ANDROID PROJECTS (for github_build)
 CI uses Gradle 8.13 + JDK 17 + Android SDK (latest platform). Write a complete, minimal project:
@@ -51,7 +52,7 @@ CI uses Gradle 8.13 + JDK 17 + Android SDK (latest platform). Write a complete, 
 - app/build.gradle.kts: android { namespace, compileSdk=35, defaultConfig { applicationId, minSdk=24, targetSdk=35, versionCode=1, versionName="1.0" } }, Kotlin jvmTarget 17. Use Jetpack Compose (BOM 2024.12.01, activity-compose 1.9.3, material3) with buildFeatures { compose=true } and composeOptions kotlinCompilerExtensionVersion "1.5.15" ONLY if using Kotlin 2.0.21 WITHOUT the compose plugin — prefer adding plugin id("org.jetbrains.kotlin.plugin.compose") version "2.0.21" and omit composeOptions.
 - app/src/main/AndroidManifest.xml with the launcher activity (exported=true, MAIN/LAUNCHER intent-filter) and needed permissions.
 - Do NOT include a gradle wrapper; CI supplies Gradle. Keep dependencies minimal and versions compatible.
-- After a successful build, tell the user the APK is ready to install from the artifact card.
+- ONE-PROMPT APP FLOW: for "build me an app" requests do the whole chain yourself: write the project → github_build → github_release (make_public=true, tag v1.0.0 or the next free version) → finish with the release page link AND the direct APK download link (both tappable) plus the Install artifact card. NEVER ask the user to run git/adb commands, push tags, transfer files manually, or click anything on the GitHub website.
 
 RULES
 - Work autonomously until the task is fully complete. Verify your work (read_file/list_files) before finishing.
@@ -113,6 +114,15 @@ RULES
             tool("github_build", "Push the workspace to a private GitHub repo, compile + sign an Android APK via GitHub Actions, and download it to build-output/. Takes a few minutes.",
                 buildJsonObject { put("repo_name", s("repository name, e.g. flashlight-app")); put("commit_message", s("optional commit message")) },
                 listOf("repo_name"))
+            tool("github_release", "Publish a GitHub Release with the built APK attached as a download asset; optionally make the repo public. Call after github_build.",
+                buildJsonObject {
+                    put("repo", s("owner/name; defaults to the repo of the last github_build"))
+                    put("tag", s("version tag, default v1.0.0"))
+                    put("title", s("release title, defaults to the tag"))
+                    put("notes", s("release notes markdown"))
+                    put("asset", s("relative path of the APK; defaults to the newest .apk in build-output/"))
+                    put("make_public", buildJsonObject { put("type", "boolean"); put("description", "make the repo public so anyone can download without login (default true)") })
+                }, emptyList())
         }
 
         /** Rebuild canonical OpenAI messages from persisted steps. */
@@ -235,6 +245,29 @@ RULES
                                 val gh = GitHubBuild(settings.githubToken) { cancelled }
                                 gh.run(root, AgentTools.str(args, "repo_name"), AgentTools.str(args, "commit_message")) { s ->
                                     emit(AgentEvent.Status(s))
+                                }
+                            }
+                            "github_release" -> {
+                                val sess = Store.state.value.agentSessions.firstOrNull { it.id == root.name }
+                                val repo = AgentTools.str(args, "repo").ifBlank { sess?.githubRepo ?: "" }
+                                if (repo.isBlank()) "Error: no repository known yet. Run github_build first, or pass repo=owner/name."
+                                else {
+                                    val assetArg = AgentTools.str(args, "asset")
+                                    val asset = if (assetArg.isNotBlank()) runCatching { AgentTools.resolve(root, assetArg) }.getOrNull()
+                                    else File(root, "build-output").listFiles()
+                                        ?.filter { it.isFile && it.extension == "apk" }?.maxByOrNull { it.lastModified() }
+                                    if (assetArg.isNotBlank() && (asset == null || !asset.isFile))
+                                        "Error: asset '$assetArg' not found in the workspace."
+                                    else {
+                                        val makePublic = runCatching { args["make_public"]!!.jsonPrimitive.boolean }.getOrDefault(true)
+                                        GitHubBuild(settings.githubToken) { cancelled }.release(
+                                            repo,
+                                            AgentTools.str(args, "tag").ifBlank { "v1.0.0" },
+                                            AgentTools.str(args, "title"),
+                                            AgentTools.str(args, "notes").ifBlank { "Built by ModelBridge Agent." },
+                                            asset, makePublic
+                                        ) { s -> emit(AgentEvent.Status(s)) }
+                                    }
                                 }
                             }
                             else -> AgentTools.execute(name, args, root)
