@@ -23,6 +23,7 @@ import androidx.compose.material.icons.rounded.Bolt
 import androidx.compose.material.icons.rounded.Chat
 import androidx.compose.material.icons.rounded.Home
 import androidx.compose.material.icons.rounded.Key
+import androidx.compose.material.icons.rounded.SmartToy
 import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -53,7 +54,7 @@ class MainActivity : ComponentActivity() {
     }
 }
 
-private val tabs = listOf("home", "chat", "keys", "profiles", "activity")
+private val tabs = listOf("home", "chat", "agent", "keys", "profiles", "activity")
 
 @OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
 @Composable
@@ -104,6 +105,12 @@ fun AppRoot() {
                         label = { Text("Chat", fontSize = 11.sp) }
                     )
                     NavigationBarItem(
+                        selected = route == "agent",
+                        onClick = { haptic(HapticFeedbackType.TextHandleMove); route = "agent" },
+                        icon = { Icon(Icons.Rounded.SmartToy, null) },
+                        label = { Text("Agent", fontSize = 11.sp) }
+                    )
+                    NavigationBarItem(
                         selected = route == "keys",
                         onClick = { haptic(HapticFeedbackType.TextHandleMove); route = "keys" },
                         icon = { Icon(Icons.Rounded.Key, null) },
@@ -143,6 +150,7 @@ fun AppRoot() {
                         onOpenAbout = { route = "about" }
                     )
                     "chat" -> ChatScreen(onOpenKeys = { route = "keys" })
+                    "agent" -> AgentScreen(onOpenKeys = { route = "keys" }, onOpenSettings = { route = "settings" })
                     "keys" -> KeysScreen()
                     "profiles" -> ProfilesScreen()
                     "activity" -> ActivityScreen()

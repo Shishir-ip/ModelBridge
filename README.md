@@ -39,9 +39,9 @@ When a key hits a rate limit or fails, ModelBridge **puts it on a temporary cool
 
 ## Screenshots
 
-| Home / Server | AI Chat | Key Vault | Profiles | Live Activity |
-|:---:|:---:|:---:|:---:|:---:|
-| <img src="docs/screenshots/home.png" width="180"/> | <img src="docs/screenshots/chat.png" width="180"/> | <img src="docs/screenshots/keys.png" width="180"/> | <img src="docs/screenshots/profiles.png" width="180"/> | <img src="docs/screenshots/activity.png" width="180"/> |
+| Home / Server | AI Chat | Agent | Key Vault | Profiles | Live Activity |
+|:---:|:---:|:---:|:---:|:---:|:---:|
+| <img src="docs/screenshots/home.png" width="160"/> | <img src="docs/screenshots/chat.png" width="160"/> | <img src="docs/screenshots/agent.png" width="160"/> | <img src="docs/screenshots/keys.png" width="160"/> | <img src="docs/screenshots/profiles.png" width="160"/> | <img src="docs/screenshots/activity.png" width="160"/> |
 
 Clean black & white Material 3 design · light / dark / auto theme · smooth animations & haptics.
 
@@ -50,6 +50,7 @@ Clean black & white Material 3 design · light / dark / auto theme · smooth ani
 - **One local endpoint** — Start/Stop toggle, copy-ready Base URL + Local API Key
 - **Smart port handling** — if the port is busy (`EADDRINUSE`), ModelBridge automatically binds the next free port and updates the URL; manual port change in Settings restarts the server instantly
 - **Built-in AI chat** — chat with your keys right in the app: Auto mode with the same zero-interruption failover, or pick one exact key; projects, saved sessions, resume where you left off, regenerate, system prompts
+- **Agent mode (agentic IDE)** — give it a task and it plans, searches the web, writes & edits real project files, generates PDF/DOCX/TXT documents, previews HTML, and can compile a signed Android APK via GitHub Actions — rotating keys automatically when limits hit
 - **Rich chat rendering** — full Markdown, syntax-highlighted code with copy, LaTeX math (MathJax), tables, and one-tap **Run** for HTML blocks in a live preview — all rendered offline
 - **Chat attachments** — tap **+** to add photos (vision models) or text-based files (code, txt, md, json, csv…) to any message
 - **Voice typing** — OmniScribe-style mic with a live sound visualizer: audio is transcribed through ChatGPT's free transcribe endpoint (any language, no key), with optional Whisper fallback via your own keys
@@ -84,6 +85,23 @@ The **Chat** tab is a full AI chat client powered by the same key vault:
 - **Per-chat system prompt**, regenerate, stop mid-stream, and a live "which key is answering" indicator.
 - **Attachments** — the **+** button adds images (sent to vision-capable models) or text-based files (inlined into the prompt). Up to 4 per message.
 - **Voice typing** — tap the mic, speak, then **stop** to insert the text or **send** to fire it straight into the chat. Uses the same mechanism as [OmniScribe](https://github.com/Shishir-ip/OmniScribe): an anonymous ChatGPT transcribe session — any language, no API key. If that unofficial endpoint is unavailable, ModelBridge can fall back to Whisper on your Groq / OpenAI / Mistral keys (Settings → Voice typing).
+
+## Agent mode — an agentic IDE in your pocket
+
+The **Agent** tab works like Codex / Claude Code: you give it a task in plain language and it autonomously plans, acts, and delivers — using your key vault with the same zero-interruption failover.
+
+- **Tool loop** — the agent calls real tools step by step: `set_plan`, `web_search`, `web_fetch`, `write_file`, `edit_file`, `read_file`, `list_files`, `delete_file`, `make_pdf`, `make_docx`, `github_build`. Every call shows as an expandable card with its arguments and result, plus a live plan checklist.
+- **Web research** — `web_search` (DuckDuckGo, no key needed) and `web_fetch` (readable text extraction) run as background HTTP calls; no browser pops up.
+- **Real files on your phone** — projects are created/edited in a workspace you can browse in-app (syntax-highlighted editor), export as ZIP, or share.
+- **Documents, fully on-device** — ask for *"a paper on Bangladesh rivers in PDF"* and it researches, writes, and generates a real formatted **PDF** (Android `PdfDocument`), **DOCX** (valid Word XML), or **TXT/Markdown** — no cloud build needed.
+- **Live HTML preview** — generated web projects run in the built-in WebView.
+- **Signed APK builds** — for *"build me an Android app"*, the agent writes the whole project, pushes it to a private GitHub repo, and triggers a **GitHub Actions** workflow that compiles and signs the APK; ModelBridge polls, downloads the artifact, and pops the installer. One-time setup: paste a GitHub token in **Settings → Agent**.
+- **Key rotation mid-task** — if a key hits its rate limit while the agent is thinking or writing, it switches to the next key (even cross-provider) and keeps going. The answer badge shows which key responded and how many switches happened.
+
+| Task | Needs GitHub? |
+|---|---|
+| Documents (PDF/DOCX/TXT/MD), web projects, research, file editing | No |
+| Compiling a signed Android APK | Yes (one-time token) |
 
 ## Use it in your IDE
 

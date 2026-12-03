@@ -140,6 +140,17 @@ object Store {
         )
     }
 
+    // ---- Agent ----
+    fun upsertAgentSession(session: AgentSession) = mutate { s ->
+        val capped = if (session.steps.size > 400) session.copy(steps = session.steps.takeLast(400)) else session
+        val list = if (s.agentSessions.any { it.id == capped.id })
+            s.agentSessions.map { if (it.id == capped.id) capped else it }
+        else (listOf(capped) + s.agentSessions).take(100)
+        s.copy(agentSessions = list)
+    }
+
+    fun deleteAgentSession(id: String) = mutate { s -> s.copy(agentSessions = s.agentSessions.filterNot { it.id == id }) }
+
     // ---- Logs ----
     fun log(entry: LogEntry) = mutate { s ->
         s.copy(logs = (listOf(entry) + s.logs).take(300))

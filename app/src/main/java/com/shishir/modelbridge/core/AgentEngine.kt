@@ -1,0 +1,260 @@
+package com.shishir.modelbridge.core
+
+import kotlinx.serialization.json.*
+import java.io.File
+
+sealed class AgentEvent {
+    data class Turn(val key: ApiKeyEntry, val attempt: Int) : AgentEvent()
+    data class Text(val step: AgentStep) : AgentEvent()
+    data class ToolStart(val step: AgentStep) : AgentEvent()
+    data class ToolDone(val stepId: String, val result: String, val error: Boolean) : AgentEvent()
+    data class Plan(val step: AgentStep) : AgentEvent()
+    data class Status(val message: String) : AgentEvent()
+    data class Done(val turns: Int) : AgentEvent()
+    data class Failed(val message: String) : AgentEvent()
+}
+
+/**
+ * Agentic coding loop (Codex / Claude Code style) running fully on-device:
+ * the model plans, calls local tools (files, web, documents, cloud build),
+ * results are fed back, and it repeats until the task is done.
+ * Every model turn goes through the same zero-interruption key failover.
+ */
+class AgentEngine {
+    private val bridge = BridgeEngine()
+    private val json = Json { ignoreUnknownKeys = true }
+
+    @Volatile private var cancelled = false
+    fun cancel() { cancelled = true }
+
+    companion object {
+
+        val SYSTEM_PROMPT = """
+You are ModelBridge Agent — an autonomous AI engineer running on the user's Android phone. You complete tasks end-to-end by calling tools: creating/editing files, researching the web, generating documents, and building Android APKs via GitHub Actions. The user only watches; never ask them to do work you can do yourself.
+
+WORKSPACE
+- All file paths are RELATIVE to the session workspace (e.g. "index.html", "app/src/main/MainActivity.kt", "docs/paper.pdf"). Never use absolute paths or "..".
+- Files you create are saved on the phone and shown to the user. Finished deliverables (PDF/DOCX/TXT/HTML/APK) appear as artifact cards with Open/Share/Install buttons.
+
+TOOLS
+- set_plan: at the start of any multi-step task, publish a short checklist (3-7 items). Update it (done=true) as you finish each item.
+- write_file / edit_file / read_file / list_files / delete_file: manage project files. edit_file needs the EXACT current text — read first if unsure.
+- web_search / web_fetch: research. Search first, then fetch the most relevant pages. Cite facts you gathered in documents.
+- make_pdf / make_docx: generate real documents from markdown-lite content (# headings, - bullets, **bold**, *italic*, `code`, ``` code fences, --- rules). Write substantial, well-structured content — a paper needs sections, depth and a conclusion. Plain .txt/.md files: just write_file.
+- github_build: compiles an Android project in the cloud and returns a signed APK in build-output/. Requires the user's GitHub token (Settings → Agent). If it errors, read the message, fix the project, and try again.
+
+ANDROID PROJECTS (for github_build)
+CI uses Gradle 8.13 + JDK 17 + Android SDK (latest platform). Write a complete, minimal project:
+- settings.gradle.kts with pluginManagement { repositories { google(); mavenCentral(); gradlePluginPortal() } } and dependencyResolutionManagement { repositories { google(); mavenCentral() } }, rootProject.name, include(":app")
+- build.gradle.kts (root): plugins { id("com.android.application") version "8.7.3" apply false; id("org.jetbrains.kotlin.android") version "2.0.21" apply false }
+- gradle.properties: android.useAndroidX=true, org.gradle.jvmargs=-Xmx2g
+- app/build.gradle.kts: android { namespace, compileSdk=35, defaultConfig { applicationId, minSdk=24, targetSdk=35, versionCode=1, versionName="1.0" } }, Kotlin jvmTarget 17. Use Jetpack Compose (BOM 2024.12.01, activity-compose 1.9.3, material3) with buildFeatures { compose=true } and composeOptions kotlinCompilerExtensionVersion "1.5.15" ONLY if using Kotlin 2.0.21 WITHOUT the compose plugin — prefer adding plugin id("org.jetbrains.kotlin.plugin.compose") version "2.0.21" and omit composeOptions.
+- app/src/main/AndroidManifest.xml with the launcher activity (exported=true, MAIN/LAUNCHER intent-filter) and needed permissions.
+- Do NOT include a gradle wrapper; CI supplies Gradle. Keep dependencies minimal and versions compatible.
+- After a successful build, tell the user the APK is ready to install from the artifact card.
+
+RULES
+- Work autonomously until the task is fully complete. Verify your work (read_file/list_files) before finishing.
+- Keep tool arguments valid JSON. Write complete file contents — no placeholders or TODOs.
+- If a tool returns an error, adapt: fix inputs, choose another approach, or explain the blocker honestly.
+- Finish with a concise summary of what was produced and where. Do not call more tools after the task is done.
+""".trim()
+
+        fun tools(): JsonArray = buildJsonArray {
+            fun tool(name: String, desc: String, params: JsonObject, required: List<String>) {
+                addJsonObject {
+                    put("type", "function")
+                    putJsonObject("function") {
+                        put("name", name); put("description", desc)
+                        putJsonObject("parameters") {
+                            put("type", "object")
+                            put("properties", params)
+                            putJsonArray("required") { required.forEach { add(it) } }
+                        }
+                    }
+                }
+            }
+            fun s(desc: String) = buildJsonObject { put("type", "string"); put("description", desc) }
+            tool("set_plan", "Publish or update the task checklist shown to the user.",
+                buildJsonObject {
+                    putJsonObject("items") {
+                        put("type", "array")
+                        putJsonObject("items") {
+                            put("type", "object")
+                            putJsonObject("properties") { put("text", s("step text")); put("done", buildJsonObject { put("type", "boolean") }) }
+                            putJsonArray("required") { add("text") }
+                        }
+                    }
+                }, listOf("items"))
+            tool("write_file", "Create or overwrite a file with the full content.",
+                buildJsonObject { put("path", s("relative path")); put("content", s("full file content")) },
+                listOf("path", "content"))
+            tool("edit_file", "Replace exact text in a file. old_text must match exactly once (or set replace_all).",
+                buildJsonObject {
+                    put("path", s("relative path")); put("old_text", s("exact text to replace"))
+                    put("new_text", s("replacement")); put("replace_all", buildJsonObject { put("type", "boolean") })
+                }, listOf("path", "old_text", "new_text"))
+            tool("read_file", "Read a file (with line numbers).",
+                buildJsonObject { put("path", s("relative path")) }, listOf("path"))
+            tool("list_files", "List workspace files (optionally under a subdirectory).",
+                buildJsonObject { put("path", s("optional subdirectory")) }, emptyList())
+            tool("delete_file", "Delete a file or directory.",
+                buildJsonObject { put("path", s("relative path")) }, listOf("path"))
+            tool("web_search", "Search the web (DuckDuckGo). Returns titles, URLs, snippets.",
+                buildJsonObject { put("query", s("search query")) }, listOf("query"))
+            tool("web_fetch", "Fetch a URL and return its readable text content.",
+                buildJsonObject { put("url", s("http(s) URL")) }, listOf("url"))
+            tool("make_pdf", "Generate a formatted PDF document from markdown-lite content.",
+                buildJsonObject { put("path", s("output path ending .pdf")); put("title", s("document title")); put("content", s("markdown-lite body")) },
+                listOf("path", "title", "content"))
+            tool("make_docx", "Generate a Word (.docx) document from markdown-lite content.",
+                buildJsonObject { put("path", s("output path ending .docx")); put("title", s("document title")); put("content", s("markdown-lite body")) },
+                listOf("path", "title", "content"))
+            tool("github_build", "Push the workspace to a private GitHub repo, compile + sign an Android APK via GitHub Actions, and download it to build-output/. Takes a few minutes.",
+                buildJsonObject { put("repo_name", s("repository name, e.g. flashlight-app")); put("commit_message", s("optional commit message")) },
+                listOf("repo_name"))
+        }
+
+        /** Rebuild canonical OpenAI messages from persisted steps. */
+        fun historyFrom(steps: List<AgentStep>): List<JsonObject> {
+            val out = mutableListOf<JsonObject>()
+            for (st in steps) {
+                when (st.kind) {
+                    "user" -> out.add(buildJsonObject { put("role", "user"); put("content", st.content) })
+                    "text" -> if (st.content.isNotBlank()) out.add(buildJsonObject { put("role", "assistant"); put("content", st.content) })
+                    "tool", "plan" -> {
+                        if (st.callId.isBlank() || st.toolStatus == "running") continue
+                        out.add(buildJsonObject {
+                            put("role", "assistant")
+                            put("content", JsonNull)
+                            putJsonArray("tool_calls") {
+                                addJsonObject {
+                                    put("id", st.callId); put("type", "function")
+                                    putJsonObject("function") { put("name", st.tool); put("arguments", st.args) }
+                                }
+                            }
+                        })
+                        out.add(buildJsonObject {
+                            put("role", "tool"); put("tool_call_id", st.callId)
+                            put("content", st.result.ifBlank { "(no output)" })
+                        })
+                    }
+                    else -> {} // status/error are UI-only
+                }
+            }
+            return out
+        }
+
+        fun titleFor(text: String): String {
+            val t = text.trim().replace(Regex("\\s+"), " ")
+            return when {
+                t.isEmpty() -> "New task"
+                t.length <= 42 -> t
+                else -> t.take(42).trimEnd() + "…"
+            }
+        }
+    }
+
+    /** Blocking — run on Dispatchers.IO. [steps] must already include the new user step. */
+    fun run(steps: List<AgentStep>, candidates: List<ApiKeyEntry>, root: File, emit: (AgentEvent) -> Unit) {
+        val settings = Store.state.value.settings
+        val history = historyFrom(steps).toMutableList()
+        val local = steps.toMutableList()
+        val tools = tools()
+        var turns = 0
+
+        while (turns < settings.agentMaxTurns) {
+            if (cancelled) { emit(AgentEvent.Failed("Stopped")); return }
+            turns++
+            val req = buildJsonObject {
+                putJsonArray("messages") { history.forEach { add(it) } }
+                put("tools", tools)
+                put("tool_choice", "auto")
+            }
+            emit(AgentEvent.Status("Thinking…"))
+            val outcome = bridge.execute(req, candidates, stream = false)
+            when (outcome) {
+                is EngineOutcome.Failure -> { emit(AgentEvent.Failed(outcome.errors.joinToString("; "))); return }
+                is EngineOutcome.Success -> {
+                    val key = outcome.key
+                    emit(AgentEvent.Turn(key, outcome.attempts - 1))
+                    val body = runCatching { outcome.response.body?.string() ?: "" }.getOrDefault("")
+                    runCatching { outcome.response.close() }
+                    val parsed = runCatching { json.parseToJsonElement(body).jsonObject }.getOrNull()
+                    if (parsed == null) {
+                        emit(AgentEvent.Failed("Invalid response from ${key.displayLabel()}"))
+                        return
+                    }
+                    val openAi = when (key.protocol()) {
+                        Protocol.OPENAI -> parsed
+                        Protocol.GEMINI -> Translate.geminiRespToOpenAi(parsed, key.effectiveModel())
+                        Protocol.ANTHROPIC -> Translate.anthropicRespToOpenAi(parsed, key.effectiveModel())
+                    }
+                    val msg = openAi.a("choices")?.firstOrNull()?.obj()?.o("message")
+                    if (msg == null) {
+                        val err = openAi.o("error")?.s("message") ?: "Empty response"
+                        emit(AgentEvent.Failed("${key.displayLabel()}: $err"))
+                        return
+                    }
+                    Store.recordResult(key.id, true)
+                    Store.log(LogEntry(type = LogType.SUCCESS, keyLabel = key.displayLabel(),
+                        provider = key.preset().displayName, model = key.effectiveModel(),
+                        message = "Agent turn $turns OK"))
+                    val content = msg.s("content") ?: ""
+                    if (content.isNotBlank()) {
+                        val st = AgentStep(kind = "text", content = content,
+                            keyLabel = key.displayLabel(), model = key.effectiveModel(), switches = outcome.attempts - 1)
+                        local.add(st); history.add(buildJsonObject { put("role", "assistant"); put("content", content) })
+                        emit(AgentEvent.Text(st))
+                    }
+                    val calls = msg.a("tool_calls") ?: JsonArray(emptyList())
+                    if (calls.isEmpty()) { emit(AgentEvent.Done(turns)); return }
+
+                    // assistant message with tool_calls for history
+                    history.add(buildJsonObject {
+                        put("role", "assistant"); put("content", JsonNull)
+                        putJsonArray("tool_calls") { calls.forEach { add(it) } }
+                    })
+                    for (tc in calls) {
+                        if (cancelled) { emit(AgentEvent.Failed("Stopped")); return }
+                        val t = tc.obj() ?: continue
+                        val callId = t.s("id") ?: ("call_" + newId())
+                        val fn = t.o("function") ?: continue
+                        val name = fn.s("name") ?: continue
+                        val argsStr = fn.s("arguments") ?: "{}"
+                        val args = runCatching { json.parseToJsonElement(argsStr).jsonObject }.getOrDefault(buildJsonObject {})
+                        val stepId = newId()
+                        val start = AgentStep(id = stepId, kind = if (name == "set_plan") "plan" else "tool",
+                            tool = name, callId = callId, args = argsStr, toolStatus = "running")
+                        local.add(start)
+                        emit(AgentEvent.ToolStart(start))
+
+                        val result: String = when (name) {
+                            "set_plan" -> "Plan updated."
+                            "github_build" -> {
+                                val gh = GitHubBuild(settings.githubToken) { cancelled }
+                                gh.run(root, AgentTools.str(args, "repo_name"), AgentTools.str(args, "commit_message")) { s ->
+                                    emit(AgentEvent.Status(s))
+                                }
+                            }
+                            else -> AgentTools.execute(name, args, root)
+                        }
+                        val isError = result.startsWith("Error")
+                        val capped = if (result.length > 6000) result.take(6000) + "\n…[truncated]" else result
+                        val done = start.copy(result = capped, toolStatus = if (isError) "error" else "done")
+                        local[local.lastIndex] = done
+                        history.add(buildJsonObject { put("role", "tool"); put("tool_call_id", callId); put("content", capped) })
+                        if (name == "set_plan") emit(AgentEvent.Plan(done)) else emit(AgentEvent.ToolDone(stepId, capped, isError))
+                        if (name == "github_build" && !isError) {
+                            val repo = Regex("github\\.com/([^\\s]+)").find(result)?.groupValues?.get(1) ?: ""
+                            val sess = Store.state.value.agentSessions.firstOrNull { it.id == root.name }
+                            if (repo.isNotEmpty() && sess != null) Store.upsertAgentSession(sess.copy(githubRepo = repo))
+                        }
+                    }
+                }
+            }
+        }
+        emit(AgentEvent.Status("Reached the $turns-turn limit for one run. Send a message to continue."))
+        emit(AgentEvent.Done(turns))
+    }
+}

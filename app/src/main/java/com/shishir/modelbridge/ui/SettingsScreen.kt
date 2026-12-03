@@ -29,6 +29,7 @@ fun SettingsScreen(onBack: () -> Unit) {
     val context = LocalContext.current
     var portText by remember(s.port) { mutableStateOf(s.port.toString()) }
     var confirmRegen by remember { mutableStateOf(false) }
+    var ghToken by remember(s.githubToken) { mutableStateOf(s.githubToken) }
 
     Column(Modifier.fillMaxSize().imePadding().verticalScroll(rememberScrollState()).padding(horizontal = 16.dp)) {
         Spacer(Modifier.height(8.dp))
@@ -138,6 +139,42 @@ fun SettingsScreen(onBack: () -> Unit) {
                 "keys" -> "Whisper via your keys only (Groq, OpenAI, Mistral or custom)."
                 else -> "ChatGPT first, then your keys if it fails. Recommended."
             }, fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+
+        Spacer(Modifier.height(14.dp))
+        SectionHeader("Agent")
+        MbCard {
+            Text("GitHub token — cloud APK builds", fontSize = 14.sp, fontWeight = FontWeight.Medium)
+            Text("The Agent tab can build Android apps: it pushes the project to a private repo in your GitHub account, " +
+                "GitHub Actions compiles and signs the APK, and the app downloads it ready to install. " +
+                "Create a classic token with repo + workflow scopes at github.com/settings/tokens. Stored only on this phone.",
+                fontSize = 11.sp, lineHeight = 14.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Spacer(Modifier.height(10.dp))
+            MbField(ghToken, { ghToken = it }, "GitHub personal access token",
+                placeholder = "ghp_…",
+                visualTransformation = androidx.compose.ui.text.input.PasswordVisualTransformation())
+            Spacer(Modifier.height(8.dp))
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                OutlinedButton(onClick = {
+                    haptic(HapticFeedbackType.TextHandleMove)
+                    Store.updateSettings { it.copy(githubToken = ghToken.trim()) }
+                }) { Text("Save token", fontSize = 13.sp) }
+                Spacer(Modifier.width(10.dp))
+                Text(if (s.githubToken.isNotBlank()) "Configured ✓" else "Not set — documents & files still work without it",
+                    fontSize = 11.sp, color = if (s.githubToken.isNotBlank()) Accent.green else MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+            Spacer(Modifier.height(12.dp))
+            Text("Max agent turns per run", fontSize = 14.sp, fontWeight = FontWeight.Medium)
+            Spacer(Modifier.height(6.dp))
+            SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth()) {
+                listOf(20, 30, 50).forEachIndexed { i, n ->
+                    SegmentedButton(
+                        selected = s.agentMaxTurns == n,
+                        onClick = { haptic(HapticFeedbackType.TextHandleMove); Store.updateSettings { it.copy(agentMaxTurns = n) } },
+                        shape = SegmentedButtonDefaults.itemShape(i, 3)
+                    ) { Text("$n", fontSize = 13.sp) }
+                }
+            }
         }
 
         Spacer(Modifier.height(14.dp))

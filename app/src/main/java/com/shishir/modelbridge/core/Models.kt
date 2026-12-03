@@ -118,7 +118,9 @@ data class AppSettings(
     val haptics: Boolean = true,
     val autoStartServer: Boolean = false,
     val defaultProfileId: String = "",
-    val voiceEngine: String = "auto"       // auto (ChatGPT → keys) | chatgpt | keys
+    val voiceEngine: String = "auto",      // auto (ChatGPT → keys) | chatgpt | keys
+    val githubToken: String = "",           // PAT for agent cloud builds (repo + workflow scopes)
+    val agentMaxTurns: Int = 30
 )
 
 enum class LogType { SUCCESS, SWITCH, ERROR, INFO }
@@ -178,6 +180,41 @@ data class ChatProject(
     val createdAt: Long = System.currentTimeMillis()
 )
 
+// ---------------- Agent ----------------
+
+/** One visible step in an agent run: user prompt, assistant text, tool call, plan, status or error. */
+@Serializable
+data class AgentStep(
+    val id: String = UUID.randomUUID().toString(),
+    val kind: String = "text",              // user | text | tool | plan | status | error
+    val content: String = "",               // user/assistant text, error message, status line
+    val tool: String = "",                  // tool name for kind == tool
+    val callId: String = "",                // provider tool_call id (history reconstruction)
+    val args: String = "",                  // JSON arguments
+    val result: String = "",                // tool output (trimmed)
+    val toolStatus: String = "",            // running | done | error
+    val plan: List<PlanItem> = emptyList(), // kind == plan
+    val keyLabel: String = "",
+    val model: String = "",
+    val switches: Int = 0,
+    val time: Long = System.currentTimeMillis()
+)
+
+@Serializable
+data class PlanItem(val text: String = "", val done: Boolean = false)
+
+@Serializable
+data class AgentSession(
+    val id: String = UUID.randomUUID().toString(),
+    val title: String = "New task",
+    val mode: String = "auto",              // auto | key
+    val keyId: String = "",
+    val steps: List<AgentStep> = emptyList(),
+    val githubRepo: String = "",            // owner/name once a cloud build ran
+    val createdAt: Long = System.currentTimeMillis(),
+    val updatedAt: Long = System.currentTimeMillis()
+)
+
 @Serializable
 data class PersistedState(
     val keys: List<ApiKeyEntry> = emptyList(),
@@ -189,5 +226,6 @@ data class PersistedState(
     val serverRunning: Boolean = false,
     val serverStarting: Boolean = false,
     val chatProjects: List<ChatProject> = emptyList(),
-    val chatSessions: List<ChatSession> = emptyList()
+    val chatSessions: List<ChatSession> = emptyList(),
+    val agentSessions: List<AgentSession> = emptyList()
 )

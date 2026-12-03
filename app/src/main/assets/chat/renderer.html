@@ -84,6 +84,42 @@ button.mini:active{opacity:.6;}
 @keyframes bounce{0%,60%,100%{transform:none; opacity:.4;}30%{transform:translateY(-5px); opacity:1;}}
 mjx-container{overflow-x:auto; overflow-y:hidden; max-width:100%; padding:2px 0;}
 mjx-container[display="true"]{margin:.6em 0 !important;}
+/* ---- agent ---- */
+.tool{border:1px solid var(--border); background:var(--card); border-radius:12px; margin:8px 0; overflow:hidden; animation:fadein .18s ease;}
+.tool .thead{display:flex; align-items:center; gap:8px; padding:9px 12px; cursor:pointer;}
+.tool .ticon{width:22px; height:22px; border-radius:7px; background:var(--codebg); display:flex; align-items:center; justify-content:center; font-size:12px; flex-shrink:0;}
+.tool .tname{font-size:12.5px; font-weight:700; font-family:ui-monospace,Menlo,Consolas,monospace;}
+.tool .tsum{font-size:12px; color:var(--muted); overflow:hidden; text-overflow:ellipsis; white-space:nowrap; flex:1;}
+.tool .tstate{font-size:10px; font-weight:700; padding:2px 8px; border-radius:99px; flex-shrink:0;}
+.tstate.running{color:#F59E0B; background:rgba(245,158,11,.12); animation:pulse 1.2s infinite;}
+.tstate.done{color:#10B981; background:rgba(16,185,129,.12);}
+.tstate.error{color:var(--err); background:var(--errbg);}
+@keyframes pulse{50%{opacity:.45;}}
+.tool details{border-top:1px solid var(--border);}
+.tool summary{display:none;}
+.tool .tbody{padding:8px 12px; font-size:12px;}
+.tool .tbody pre{margin:4px 0; padding:8px 10px; background:var(--codebg); border-radius:8px; overflow-x:auto;
+  font-family:ui-monospace,Menlo,Consolas,monospace; font-size:11.5px; line-height:1.5; white-space:pre-wrap; word-break:break-word; max-height:260px; overflow-y:auto;}
+.tool .tlabel{font-size:10px; font-weight:700; letter-spacing:.6px; color:var(--muted); text-transform:uppercase; margin-top:6px;}
+.tool .chev{color:var(--muted); font-size:11px; transition:transform .15s; flex-shrink:0;}
+.tool.open .chev{transform:rotate(90deg);}
+.plan{border:1px solid var(--border); background:var(--card); border-radius:12px; padding:10px 14px; margin:8px 0; animation:fadein .18s ease;}
+.plan .ptitle{font-size:11px; font-weight:700; letter-spacing:.6px; color:var(--muted); text-transform:uppercase; margin-bottom:6px;}
+.plan .pitem{display:flex; align-items:flex-start; gap:8px; font-size:13px; padding:3px 0;}
+.plan .pbox{width:16px; height:16px; border-radius:5px; border:1.5px solid var(--border); flex-shrink:0; margin-top:2px;
+  display:flex; align-items:center; justify-content:center; font-size:10px; color:#fff;}
+.plan .pitem.done .pbox{background:#10B981; border-color:#10B981;}
+.plan .pitem.done .ptext{color:var(--muted); text-decoration:line-through;}
+.statusline{font-size:12px; color:var(--muted); padding:4px 2px; display:flex; align-items:center; gap:8px;}
+.statusline .spin{width:12px; height:12px; border:2px solid var(--border); border-top-color:var(--muted); border-radius:50%; animation:rot .8s linear infinite; flex-shrink:0;}
+@keyframes rot{to{transform:rotate(360deg);}}
+.artifacts{display:flex; flex-wrap:wrap; gap:6px; padding:0 12px 10px;}
+.artifact{display:inline-flex; align-items:center; gap:7px; border:1px solid var(--border); background:var(--codebg);
+  border-radius:10px; padding:6px 10px; font-size:12px; max-width:100%;}
+.artifact .aname{overflow:hidden; text-overflow:ellipsis; white-space:nowrap; max-width:150px; font-weight:600;}
+.artifact button{background:var(--bubble); color:var(--bubblefg); border:none; border-radius:7px; font-size:11px;
+  padding:3px 10px; font-weight:700; cursor:pointer; flex-shrink:0;}
+.artifact button:active{opacity:.6;}
 </style>
 <script>
 window.MathJax = {
@@ -212,6 +248,133 @@ window.MathJax = {
     }
     document.getElementById('chat').innerHTML = html;
     if (!opts.streaming && window.MathJax && MathJax.typesetPromise){
+      try { if (MathJax.typesetClear) MathJax.typesetClear(); } catch(e){}
+      MathJax.typesetPromise([document.getElementById('chat')]).catch(function(){});
+    }
+    if (opts.force || nearBottom){
+      window.scrollTo(0, document.body.scrollHeight);
+    }
+  };
+
+  // ---------------- agent view ----------------
+  var TOOL_ICONS = { write_file:'\u270F\uFE0F', edit_file:'\u270F\uFE0F', read_file:'\uD83D\uDCC4', list_files:'\uD83D\uDCC1',
+    delete_file:'\uD83D\uDDD1\uFE0F', web_search:'\uD83D\uDD0D', web_fetch:'\uD83C\uDF10', make_pdf:'\uD83D\uDCC5',
+    make_docx:'\uD83D\uDCC3', github_build:'\uD83D\uDD28', set_plan:'\uD83D\uDCCB' };
+  var ART_EXT = ['pdf','docx','txt','md','html','apk','csv'];
+
+  function toolSummary(name, args){
+    try {
+      var a = JSON.parse(args || '{}');
+      if (name === 'web_search') return a.query || '';
+      if (name === 'web_fetch') return a.url || '';
+      if (name === 'github_build') return a.repo_name || '';
+      if (name === 'make_pdf' || name === 'make_docx') return a.title || a.path || '';
+      return a.path || '';
+    } catch(e){ return ''; }
+  }
+
+  function artifactsFor(st){
+    var out = [];
+    try {
+      var a = JSON.parse(st.args || '{}');
+      if ((st.tool === 'write_file' || st.tool === 'make_pdf' || st.tool === 'make_docx') && a.path){
+        var ext = a.path.split('.').pop().toLowerCase();
+        if (ART_EXT.indexOf(ext) >= 0) out.push({ path: a.path, install: ext === 'apk' });
+      }
+      if (st.tool === 'github_build' && st.toolStatus === 'done'){
+        var m = /build-output\/[^\s]+\.apk/.exec(st.result || '');
+        if (m) out.push({ path: m[0], install: true });
+      }
+    } catch(e){}
+    return out;
+  }
+
+  window.toggleTool = function(id){
+    var el = document.getElementById(id);
+    if (!el) return;
+    var body = el.querySelector('.tbody');
+    var open = el.className.indexOf('open') >= 0;
+    el.className = open ? 'tool' : 'tool open';
+    if (body) body.style.display = open ? 'none' : 'block';
+  };
+  window.openArtifact = function(p){ if (window.MB && MB.openArtifact) MB.openArtifact(p); };
+  window.installApk = function(p){ if (window.MB && MB.installApk) MB.installApk(p); };
+
+  function planHtml(st){
+    var items = [];
+    try { items = (JSON.parse(st.args || '{}').items) || []; } catch(e){}
+    var h = '<div class="plan"><div class="ptitle">Plan</div>';
+    for (var i = 0; i < items.length; i++){
+      var done = items[i].done === true;
+      h += '<div class="pitem' + (done ? ' done' : '') + '"><span class="pbox">' + (done ? '\u2713' : '') + '</span><span class="ptext">' + esc(items[i].text || '') + '</span></div>';
+    }
+    return h + '</div>';
+  }
+
+  function toolHtml(st, i){
+    var id = 'tool' + i;
+    var icon = TOOL_ICONS[st.tool] || '\u2699\uFE0F';
+    var state = st.toolStatus || 'running';
+    var label = state === 'running' ? 'running' : (state === 'error' ? 'error' : 'done');
+    var h = '<div class="tool" id="' + id + '">' +
+      '<div class="thead" onclick="toggleTool(\'' + id + '\')">' +
+      '<span class="ticon">' + icon + '</span><span class="tname">' + esc(st.tool) + '</span>' +
+      '<span class="tsum">' + esc(toolSummary(st.tool, st.args)) + '</span>' +
+      '<span class="tstate ' + label + '">' + label + '</span><span class="chev">\u25B6</span></div>' +
+      '<div class="tbody" style="display:none">';
+    var argsPretty = st.args;
+    try { argsPretty = JSON.stringify(JSON.parse(st.args), null, 1); } catch(e){}
+    if (argsPretty && argsPretty !== '{}') h += '<div class="tlabel">Input</div><pre>' + esc(argsPretty) + '</pre>';
+    if (st.result) h += '<div class="tlabel">Output</div><pre>' + esc(st.result) + '</pre>';
+    h += '</div>';
+    var arts = artifactsFor(st);
+    if (arts.length && state === 'done'){
+      h += '<div class="artifacts">';
+      for (var j = 0; j < arts.length; j++){
+        var name = arts[j].path.split('/').pop();
+        var btn = arts[j].install
+          ? '<button onclick="installApk(\'' + esc(arts[j].path) + '\')">Install</button>'
+          : '<button onclick="openArtifact(\'' + esc(arts[j].path) + '\')">Open</button>';
+        h += '<span class="artifact">\uD83D\uDCCE<span class="aname">' + esc(name) + '</span>' + btn + '</span>';
+      }
+      h += '</div>';
+    }
+    return h + '</div>';
+  }
+
+  window.renderAgent = function(json, opts){
+    var steps = JSON.parse(json);
+    msgs = steps.filter(function(s){ return s.kind === 'text'; }).map(function(s){ return { content: s.content }; });
+    codes = [];
+    var el = document.scrollingElement || document.documentElement;
+    var nearBottom = el.scrollHeight - el.scrollTop - window.innerHeight < 140;
+    document.body.setAttribute('data-theme', opts.dark ? 'dark' : 'light');
+    var html = '';
+    for (var i = 0; i < steps.length; i++){
+      var st = steps[i];
+      if (st.kind === 'user'){
+        html += '<div class="msg user"><div class="stack"><div class="bubble">' + esc(st.content) + '</div></div></div>';
+      } else if (st.kind === 'text'){
+        var who = esc(st.keyLabel || '') + (st.model ? ' \u00B7 ' + esc(st.model) : '');
+        var sw = st.switches > 0 ? '<span class="sw">switched \u00D7' + st.switches + '</span>' : '';
+        var mi = msgs.findIndex(function(m){ return m.content === st.content; });
+        html += '<div class="msg assistant"><div class="meta"><span class="who">' + who + '</span>' + sw +
+          '<button class="mini" onclick="copyMsg(' + mi + ')">Copy</button></div><div class="md">' + renderMarkdown(st.content) + '</div></div>';
+      } else if (st.kind === 'plan'){
+        html += planHtml(st);
+      } else if (st.kind === 'tool'){
+        html += toolHtml(st, i);
+      } else if (st.kind === 'error'){
+        html += '<div class="msg assistant"><div class="errorbox">' + esc(st.content) + '</div></div>';
+      } else if (st.kind === 'status'){
+        html += '<div class="statusline">' + (opts.running ? '<span class="spin"></span>' : '') + esc(st.content) + '</div>';
+      }
+    }
+    if (opts.pending){
+      html += '<div class="msg assistant"><div class="typing"><i></i><i></i><i></i></div></div>';
+    }
+    document.getElementById('chat').innerHTML = html;
+    if (!opts.running && window.MathJax && MathJax.typesetPromise){
       try { if (MathJax.typesetClear) MathJax.typesetClear(); } catch(e){}
       MathJax.typesetPromise([document.getElementById('chat')]).catch(function(){});
     }

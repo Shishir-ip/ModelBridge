@@ -1,0 +1,228 @@
+package com.shishir.modelbridge.core
+
+import android.graphics.Paint
+import android.graphics.Typeface
+import android.graphics.pdf.PdfDocument
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.jsonPrimitive
+import java.io.File
+
+/**
+ * Local tools the agent can call: sandboxed file operations inside the session
+ * workspace, plus PDF/DOCX/TXT document generation. All paths are relative to
+ * the workspace root; traversal outside it is rejected.
+ */
+object AgentTools {
+
+    private const val MAX_READ = 20000
+    private const val MAX_LIST = 300
+
+    fun workspaceRoot(baseDir: File, sessionId: String): File =
+        File(baseDir, "agent_workspaces/$sessionId").apply { mkdirs() }
+
+    fun resolve(root: File, path: String): File {
+        val p = path.trim().removePrefix("/").removePrefix("./")
+        require(p.isNotEmpty()) { "path must not be empty" }
+        require(!p.contains("..")) { "path must not contain '..'" }
+        val f = File(root, p).canonicalFile
+        require(f.path.startsWith(root.canonicalFile.path + File.separator) || f == root.canonicalFile) {
+            "path escapes the workspace"
+        }
+        return f
+    }
+
+    fun writeFile(root: File, path: String, content: String): String {
+        val f = resolve(root, path)
+        f.parentFile?.mkdirs()
+        f.writeText(content)
+        return "Wrote ${content.length} chars to $path"
+    }
+
+    /** Exact-match replacement; fails on 0 or >1 matches unless replaceAll. */
+    fun applyEdit(original: String, oldText: String, newText: String, replaceAll: Boolean): String {
+        require(oldText.isNotEmpty()) { "old_text must not be empty" }
+        val count = Regex(Regex.escape(oldText)).findAll(original).count()
+        require(count > 0) { "old_text not found in file — read the file first and copy the exact text" }
+        require(count == 1 || replaceAll) { "old_text matches $count locations — add more surrounding context or set replace_all=true" }
+        return if (replaceAll) original.replace(oldText, newText) else original.replaceFirst(oldText, newText)
+    }
+
+    fun editFile(root: File, path: String, oldText: String, newText: String, replaceAll: Boolean): String {
+        val f = resolve(root, path)
+        require(f.exists()) { "file not found: $path" }
+        val updated = applyEdit(f.readText(), oldText, newText, replaceAll)
+        f.writeText(updated)
+        return "Edited $path"
+    }
+
+    fun readFile(root: File, path: String): String {
+        val f = resolve(root, path)
+        require(f.exists()) { "file not found: $path" }
+        if (f.isDirectory) return listFiles(root, path)
+        val text = f.readText()
+        val numbered = text.lineSequence().take(500).mapIndexed { i, l -> "${i + 1}: $l" }.joinToString("\n")
+        return if (numbered.length > MAX_READ) numbered.take(MAX_READ) + "\n…[truncated]" else numbered
+    }
+
+    fun listFiles(root: File, path: String): String {
+        val dir = if (path.isBlank()) root else resolve(root, path)
+        if (!dir.exists()) return "(workspace is empty)"
+        val sb = StringBuilder()
+        var n = 0
+        dir.walkTopDown().forEach { f ->
+            if (f == dir) return@forEach
+            if (n >= MAX_LIST) { sb.append("…[truncated]"); return sb.toString().trimEnd() }
+            val rel = f.relativeTo(root).path.replace('\\', '/')
+            sb.append(if (f.isDirectory) "$rel/  (dir)" else "$rel  (${f.length()} bytes)")
+            sb.append('\n'); n++
+        }
+        return sb.toString().trimEnd().ifEmpty { "(empty)" }
+    }
+
+    fun deleteFile(root: File, path: String): String {
+        val f = resolve(root, path)
+        require(f.exists()) { "file not found: $path" }
+        f.deleteRecursively()
+        return "Deleted $path"
+    }
+
+    // ---------------- PDF ----------------
+
+    /** Render markdown-lite content to a real A4 PDF using Android's PdfDocument. */
+    fun makePdf(root: File, path: String, title: String, markdown: String): String {
+        val f = resolve(root, path)
+        f.parentFile?.mkdirs()
+        val pageW = 595; val pageH = 842; val margin = 56f
+        val width = pageW - margin * 2
+
+        fun paint(size: Float, bold: Boolean = false, italic: Boolean = false, mono: Boolean = false): Paint =
+            Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                textSize = size
+                color = android.graphics.Color.parseColor("#111113")
+                typeface = when {
+                    mono -> Typeface.MONOSPACE
+                    bold && italic -> Typeface.create(Typeface.DEFAULT, Typeface.BOLD_ITALIC)
+                    bold -> Typeface.DEFAULT_BOLD
+                    italic -> Typeface.create(Typeface.DEFAULT, Typeface.ITALIC)
+                    else -> Typeface.DEFAULT
+                }
+            }
+
+        val body = paint(11f)
+        val doc = PdfDocument()
+        var pageNum = 1
+        var page = doc.startPage(PdfDocument.PageInfo.Builder(pageW, pageH, pageNum).create())
+        var canvas = page.canvas
+        var y = margin
+
+        fun footer() {
+            val fp = paint(9f).apply { color = android.graphics.Color.parseColor("#71717A") }
+            canvas.drawText("Page $pageNum", pageW - margin - fp.measureText("Page $pageNum"), pageH - 28f, fp)
+        }
+
+        fun newPage() {
+            footer(); doc.finishPage(page)
+            pageNum++
+            page = doc.startPage(PdfDocument.PageInfo.Builder(pageW, pageH, pageNum).create())
+            canvas = page.canvas; y = margin
+        }
+
+        fun ensure(h: Float) { if (y + h > pageH - margin) newPage() }
+
+        fun drawRuns(runs: List<DocGen.Run>, size: Float, baseBold: Boolean, indent: Float, lineH: Float) {
+            var x = margin + indent
+            val maxX = pageW - margin
+            for (r in runs) {
+                val p = paint(size, baseBold || r.bold, r.italic, r.mono)
+                for (word in r.text.split(Regex("(?<=\\s)"))) {
+                    if (word.isEmpty()) continue
+                    val w = p.measureText(word)
+                    if (x + w > maxX && x > margin + indent) { y += lineH; ensure(lineH); x = margin + indent }
+                    ensure(lineH)
+                    canvas.drawText(word, x, y, p)
+                    x += w
+                }
+            }
+            y += lineH
+        }
+
+        // title
+        if (title.isNotBlank()) {
+            ensure(40f)
+            drawRuns(listOf(DocGen.Run(title, bold = true)), 21f, true, 0f, 28f)
+            y += 6f
+        }
+
+        for (b in DocGen.parse(markdown)) {
+            when (b) {
+                is DocGen.Block.Heading -> {
+                    val size = when (b.level) { 1 -> 16f; 2 -> 13.5f; else -> 12f }
+                    y += 8f; ensure(size + 8f)
+                    drawRuns(listOf(DocGen.Run(DocGen.plain(b.text), bold = true)), size, true, 0f, size + 6f)
+                }
+                is DocGen.Block.Bullet -> {
+                    ensure(16f)
+                    val prefix = if (b.ordered) "${b.number}. " else "•  "
+                    drawRuns(listOf(DocGen.Run(prefix)) + DocGen.runs(b.text), 11f, false, 14f, 16f)
+                }
+                is DocGen.Block.Para -> {
+                    ensure(16f)
+                    drawRuns(DocGen.runs(b.text), 11f, false, 0f, 16f)
+                    y += 3f
+                }
+                is DocGen.Block.Code -> {
+                    for (l in b.lines) {
+                        ensure(14f)
+                        canvas.drawText(l.take(95), margin + 14f, y, paint(9.5f, mono = true))
+                        y += 14f
+                    }
+                    y += 4f
+                }
+                DocGen.Block.Rule -> {
+                    ensure(12f)
+                    val lp = Paint().apply { color = android.graphics.Color.parseColor("#D4D4D8"); strokeWidth = 1f }
+                    canvas.drawLine(margin, y, pageW - margin, y, lp)
+                    y += 12f
+                }
+            }
+        }
+        footer()
+        doc.finishPage(page)
+        f.outputStream().use { doc.writeTo(it) }
+        doc.close()
+        return "Created PDF: $path ($pageNum page(s), ${f.length()} bytes). It is saved in the workspace and shown to the user as an artifact."
+    }
+
+    fun makeDocx(root: File, path: String, title: String, markdown: String): String {
+        val f = resolve(root, path)
+        f.parentFile?.mkdirs()
+        f.writeBytes(DocGen.docx(title, markdown))
+        return "Created Word document: $path (${f.length()} bytes). It is saved in the workspace and shown to the user as an artifact."
+    }
+
+    // ---------------- dispatch ----------------
+
+    fun str(o: JsonObject, k: String): String = o[k]?.jsonPrimitive?.content ?: ""
+
+    /** Execute a non-GitHub tool. Returns the text fed back to the model. */
+    fun execute(name: String, args: JsonObject, root: File): String = try {
+        when (name) {
+            "write_file" -> writeFile(root, str(args, "path"), str(args, "content"))
+            "edit_file" -> editFile(root, str(args, "path"), str(args, "old_text"), str(args, "new_text"),
+                args["replace_all"]?.jsonPrimitive?.content == "true")
+            "read_file" -> readFile(root, str(args, "path"))
+            "list_files" -> listFiles(root, str(args, "path"))
+            "delete_file" -> deleteFile(root, str(args, "path"))
+            "make_pdf" -> makePdf(root, str(args, "path"), str(args, "title"), str(args, "content"))
+            "make_docx" -> makeDocx(root, str(args, "path"), str(args, "title"), str(args, "content"))
+            "web_search" -> {
+                val q = str(args, "query")
+                if (q.isBlank()) "Error: query is empty." else WebTools.formatResults(WebTools.search(q))
+            }
+            "web_fetch" -> WebTools.fetch(str(args, "url"))
+            else -> "Error: unknown tool '$name'"
+        }
+    } catch (e: Exception) {
+        "Error: ${e.message ?: e.javaClass.simpleName}"
+    }
+}
