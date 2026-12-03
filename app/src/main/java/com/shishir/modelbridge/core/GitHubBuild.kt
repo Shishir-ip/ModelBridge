@@ -96,6 +96,12 @@ class GitHubBuild(
             return listOf("repo", "workflow").filter { it !in granted }
         }
 
+        /**
+         * Managed CI pipeline. Deliberately does NOT use android-actions/setup-android:
+         * that action installs the deprecated 'tools' SDK package which Google removed,
+         * so it fails on every run. ubuntu-latest runners ship a full Android SDK; we
+         * only accept licenses so AGP can auto-download any missing platform/build-tools.
+         */
         val WORKFLOW_YAML = """
 name: Build APK
 on:
@@ -109,7 +115,15 @@ jobs:
         with:
           distribution: temurin
           java-version: '17'
-      - uses: android-actions/setup-android@v3
+      - name: Accept Android SDK licenses
+        run: |
+          SDKMANAGER="${'$'}ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
+          if [ ! -x "${'$'}SDKMANAGER" ]; then
+            SDKMANAGER="${'$'}(find "${'$'}ANDROID_HOME/cmdline-tools" -name sdkmanager -type f 2>/dev/null | head -n 1)"
+          fi
+          if [ -n "${'$'}SDKMANAGER" ]; then
+            yes | "${'$'}SDKMANAGER" --licenses > /dev/null 2>&1 || true
+          fi
       - uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: '8.13'
@@ -268,18 +282,19 @@ jobs:
             val initErr = ensureInitialized(owner, repo, branch)
             if (initErr != null) return initErr
 
-            // collect project files
+            // collect project files (the CI workflow is always supplied by this tool —
+            // agent-written workflows are ignored so a broken pipeline can't block builds)
             val files = root.walkTopDown()
                 .filter { it.isFile }
                 .filter { f ->
                     val rel = f.relativeTo(root).path.replace('\\', '/')
-                    !rel.startsWith(".git/") && !rel.contains("/build/") && !rel.startsWith("build/") &&
+                    rel != WORKFLOW_PATH &&
+                        !rel.startsWith(".git/") && !rel.contains("/build/") && !rel.startsWith("build/") &&
                         !rel.startsWith("build-output/") && f.length() <= 2_000_000
                 }
                 .take(250).toList()
             if (files.isEmpty()) return "Error: the workspace has no files to build. Write the project files first."
 
-            val hasWorkflow = files.any { it.relativeTo(root).path.replace('\\', '/') == WORKFLOW_PATH }
             status("Uploading ${files.size} file(s)…")
 
             // blobs
@@ -293,7 +308,8 @@ jobs:
                 val sha = obj(body)["sha"]?.jsonPrimitive?.content ?: continue
                 treeEntries.add(buildJsonObject { put("path", rel); put("mode", "100644"); put("type", "blob"); put("sha", sha) })
             }
-            if (!hasWorkflow) {
+            // always upload the managed workflow (replaces any agent-written one)
+            run {
                 val b64 = android.util.Base64.encodeToString(WORKFLOW_YAML.toByteArray(), android.util.Base64.NO_WRAP)
                 val (code, body) = postBlob(owner, repo, branch, b64)
                 if (code != 201) return "Error: workflow upload failed (HTTP $code): ${apiError(body)}"
@@ -324,50 +340,80 @@ jobs:
             else api("POST", "/repos/$owner/$repo/git/refs", buildJsonObject { put("ref", "refs/heads/$branch"); put("sha", commitSha) }.toString())
             if (refResult.first !in 200..299) return "Error: branch update failed (HTTP ${refResult.first}): ${apiError(refResult.second)}"
 
-            status("Triggering cloud build…")
-            val dispatchAt = System.currentTimeMillis()
-            val (dispCode, dispBody) = api("POST", "/repos/$owner/$repo/actions/workflows/build.yml/dispatches",
-                buildJsonObject { put("ref", branch) }.toString())
-            if (dispCode != 204) return "Error: could not trigger workflow (HTTP $dispCode): ${dispBody.take(200)}"
-
-            // find the run
+            // Trigger + poll, with one automatic retry when an environment step fails
+            // (checkout / JDK / Gradle / SDK setup). Compile failures are NOT retried —
+            // their real error annotations are returned so the agent can fix the code.
             var runId = 0L
-            for (i in 0 until 12) {
-                if (isCancelled()) return "Stopped"
-                Thread.sleep(5000)
-                val (_, runsBody) = api("GET", "/repos/$owner/$repo/actions/runs?event=workflow_dispatch&per_page=10")
-                val runs = obj(runsBody)["workflow_runs"]?.jsonArray ?: continue
-                val match = runs.map { it.jsonObject }.firstOrNull { r ->
-                    val created = r["created_at"]?.jsonPrimitive?.content ?: ""
-                    val ts = runCatching { java.time.Instant.parse(created).toEpochMilli() }.getOrDefault(0L)
-                    ts >= dispatchAt - 60_000
-                }
-                if (match != null) { runId = match["id"]?.jsonPrimitive?.content?.toLongOrNull() ?: 0L; break }
-            }
-            if (runId == 0L) return "Error: workflow run did not appear. Check https://github.com/$owner/$repo/actions"
-
-            status("Cloud build running (compile + sign)…")
             var conclusion = ""
-            val deadline = System.currentTimeMillis() + 15 * 60_000
-            var polls = 0
-            while (System.currentTimeMillis() < deadline) {
+            var failedStep = ""
+            var failDetails = ""
+            for (attempt in 0 until 2) {
                 if (isCancelled()) return "Stopped"
-                Thread.sleep(10_000)
-                polls++
-                val (_, runBody) = api("GET", "/repos/$owner/$repo/actions/runs/$runId")
-                val ro = obj(runBody)
-                val st = ro["status"]?.jsonPrimitive?.content ?: ""
-                if (st == "completed") { conclusion = ro["conclusion"]?.jsonPrimitive?.content ?: ""; break }
-                if (polls % 3 == 0) status("Cloud build still running… (${polls * 10}s)")
+                status(if (attempt == 0) "Triggering cloud build…" else "Environment step failed — retrying the cloud build once…")
+                val dispatchAt = System.currentTimeMillis()
+                val (dispCode, dispBody) = api("POST", "/repos/$owner/$repo/actions/workflows/build.yml/dispatches",
+                    buildJsonObject { put("ref", branch) }.toString())
+                if (dispCode != 204) return "Error: could not trigger workflow (HTTP $dispCode): ${dispBody.take(200)}"
+
+                runId = 0L
+                for (i in 0 until 12) {
+                    if (isCancelled()) return "Stopped"
+                    Thread.sleep(5000)
+                    val (_, runsBody) = api("GET", "/repos/$owner/$repo/actions/runs?event=workflow_dispatch&per_page=10")
+                    val runs = obj(runsBody)["workflow_runs"]?.jsonArray ?: continue
+                    val match = runs.map { it.jsonObject }.firstOrNull { r ->
+                        val created = r["created_at"]?.jsonPrimitive?.content ?: ""
+                        val ts = runCatching { java.time.Instant.parse(created).toEpochMilli() }.getOrDefault(0L)
+                        ts >= dispatchAt - 60_000
+                    }
+                    if (match != null) { runId = match["id"]?.jsonPrimitive?.content?.toLongOrNull() ?: 0L; break }
+                }
+                if (runId == 0L) return "Error: workflow run did not appear. Check https://github.com/$owner/$repo/actions"
+
+                status("Cloud build running (compile + sign)…")
+                conclusion = ""
+                val deadline = System.currentTimeMillis() + 15 * 60_000
+                var polls = 0
+                while (System.currentTimeMillis() < deadline) {
+                    if (isCancelled()) return "Stopped"
+                    Thread.sleep(10_000)
+                    polls++
+                    val (_, runBody) = api("GET", "/repos/$owner/$repo/actions/runs/$runId")
+                    val ro = obj(runBody)
+                    val st = ro["status"]?.jsonPrimitive?.content ?: ""
+                    if (st == "completed") { conclusion = ro["conclusion"]?.jsonPrimitive?.content ?: ""; break }
+                    if (polls % 3 == 0) status("Cloud build still running… (${polls * 10}s)")
+                }
+                if (conclusion == "success") break
+
+                // gather the failed step + GitHub's error annotations (the real compiler messages)
+                failedStep = "unknown step"; failDetails = ""
+                val (_, jobsBody) = api("GET", "/repos/$owner/$repo/actions/runs/$runId/jobs")
+                val failedJob = obj(jobsBody)["jobs"]?.jsonArray?.map { it.jsonObject }
+                    ?.firstOrNull { it["conclusion"]?.jsonPrimitive?.content == "failure" }
+                if (failedJob != null) {
+                    failedStep = failedJob["steps"]?.jsonArray?.map { it.jsonObject }
+                        ?.firstOrNull { it["conclusion"]?.jsonPrimitive?.content == "failure" }
+                        ?.get("name")?.jsonPrimitive?.content ?: "unknown step"
+                    val checkRunId = failedJob["check_run_url"]?.jsonPrimitive?.content
+                        ?.substringAfterLast('/')?.toLongOrNull()
+                    if (checkRunId != null) {
+                        val (_, annBody) = api("GET", "/repos/$owner/$repo/check-runs/$checkRunId/annotations")
+                        failDetails = runCatching {
+                            json.parseToJsonElement(annBody).jsonArray.mapNotNull { it.jsonObject["message"]?.jsonPrimitive?.content }
+                                .filter { it.isNotBlank() }.take(4).joinToString("\n").take(1800)
+                        }.getOrDefault("")
+                    }
+                }
+                val envFailure = listOf("checkout", "setup-java", "setup-gradle", "Accept Android SDK", "Set up job")
+                    .any { failedStep.contains(it, ignoreCase = true) }
+                if (!envFailure || attempt == 1) break
+                Thread.sleep(15_000)
             }
             if (conclusion != "success") {
-                val (_, jobsBody) = api("GET", "/repos/$owner/$repo/actions/runs/$runId/jobs")
-                val failedStep = obj(jobsBody)["jobs"]?.jsonArray?.map { it.jsonObject }
-                    ?.flatMap { it["steps"]?.jsonArray ?: kotlinx.serialization.json.JsonArray(emptyList()) }
-                    ?.map { it.jsonObject }
-                    ?.firstOrNull { it["conclusion"]?.jsonPrimitive?.content == "failure" }
-                    ?.get("name")?.jsonPrimitive?.content ?: "unknown step"
-                return "Error: cloud build ${conclusion.ifEmpty { "timed out" }} (failed step: $failedStep). Logs: https://github.com/$owner/$repo/actions/runs/$runId — read the error, fix the project files, then run github_build again."
+                return "Error: cloud build ${conclusion.ifEmpty { "timed out" }} (failed step: $failedStep)." +
+                    (if (failDetails.isNotEmpty()) "\nError details:\n$failDetails\n" else " ") +
+                    "Logs: https://github.com/$owner/$repo/actions/runs/$runId — read the error details, fix the project files, then run github_build again. Never ask the user to build manually."
             }
 
             status("Downloading APK…")
