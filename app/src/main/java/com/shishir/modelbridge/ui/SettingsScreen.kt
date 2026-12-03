@@ -4,6 +4,7 @@ import android.content.Intent
 import android.net.Uri
 import android.os.PowerManager
 import android.provider.Settings
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -20,6 +21,10 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.shishir.modelbridge.core.*
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import kotlinx.serialization.json.jsonPrimitive
 
 @Composable
 fun SettingsScreen(onBack: () -> Unit) {
@@ -30,6 +35,9 @@ fun SettingsScreen(onBack: () -> Unit) {
     var portText by remember(s.port) { mutableStateOf(s.port.toString()) }
     var confirmRegen by remember { mutableStateOf(false) }
     var ghToken by remember(s.githubToken) { mutableStateOf(s.githubToken) }
+    var connecting by remember { mutableStateOf(false) }
+    var connectError by remember { mutableStateOf("") }
+    val scope = rememberCoroutineScope()
 
     Column(Modifier.fillMaxSize().imePadding().verticalScroll(rememberScrollState()).padding(horizontal = 16.dp)) {
         Spacer(Modifier.height(8.dp))
@@ -144,24 +152,72 @@ fun SettingsScreen(onBack: () -> Unit) {
         Spacer(Modifier.height(14.dp))
         SectionHeader("Agent")
         MbCard {
-            Text("GitHub token — cloud APK builds", fontSize = 14.sp, fontWeight = FontWeight.Medium)
-            Text("The Agent tab can build Android apps: it pushes the project to a private repo in your GitHub account, " +
+            Text("GitHub account — cloud APK builds", fontSize = 14.sp, fontWeight = FontWeight.Medium)
+            Text("Connect once and the Agent can build Android apps: it pushes the project to a private repo in your account, " +
                 "GitHub Actions compiles and signs the APK, and the app downloads it ready to install. " +
-                "Create a classic token with repo + workflow scopes at github.com/settings/tokens. Stored only on this phone.",
+                "The connection stays active until you disconnect. Stored only on this phone.",
                 fontSize = 11.sp, lineHeight = 14.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
             Spacer(Modifier.height(10.dp))
-            MbField(ghToken, { ghToken = it }, "GitHub personal access token",
-                placeholder = "ghp_…",
-                visualTransformation = androidx.compose.ui.text.input.PasswordVisualTransformation())
-            Spacer(Modifier.height(8.dp))
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                OutlinedButton(onClick = {
-                    haptic(HapticFeedbackType.TextHandleMove)
-                    Store.updateSettings { it.copy(githubToken = ghToken.trim()) }
-                }) { Text("Save token", fontSize = 13.sp) }
-                Spacer(Modifier.width(10.dp))
-                Text(if (s.githubToken.isNotBlank()) "Configured ✓" else "Not set — documents & files still work without it",
-                    fontSize = 11.sp, color = if (s.githubToken.isNotBlank()) Accent.green else MaterialTheme.colorScheme.onSurfaceVariant)
+            if (s.githubUser.isNotBlank()) {
+                Row(verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.surfaceVariant, RoundedCornerShape(12.dp)).padding(12.dp)) {
+                    Icon(Icons.Rounded.CheckCircle, null, Modifier.size(20.dp), tint = Accent.green)
+                    Spacer(Modifier.width(10.dp))
+                    Column(Modifier.weight(1f)) {
+                        Text("Connected as @${s.githubUser}", fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+                        Text(if (s.githubName.isNotBlank()) s.githubName else "Active until you disconnect",
+                            fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                    TextButton(onClick = {
+                        haptic(HapticFeedbackType.LongPress)
+                        ghToken = ""
+                        Store.updateSettings { it.copy(githubToken = "", githubUser = "", githubName = "") }
+                    }) { Text("Disconnect", fontSize = 12.sp, color = MaterialTheme.colorScheme.error) }
+                }
+            } else {
+                MbField(ghToken, { ghToken = it }, "GitHub personal access token",
+                    placeholder = "ghp_…",
+                    visualTransformation = androidx.compose.ui.text.input.PasswordVisualTransformation())
+                Spacer(Modifier.height(8.dp))
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Button(onClick = {
+                        haptic(HapticFeedbackType.TextHandleMove)
+                        connecting = true; connectError = ""
+                        scope.launch {
+                            val (account, err, scopes) = withContext(Dispatchers.IO) { GitHubBuild.verifyToken(ghToken.trim()) }
+                            connecting = false
+                            if (account != null) {
+                                val missing = GitHubBuild.missingBuildScopes(scopes)
+                                if (missing.isNotEmpty()) {
+                                    connectError = "Token is valid but missing scope(s): ${missing.joinToString(", ")}. " +
+                                        "Edit it on GitHub (tick repo + workflow), then connect again."
+                                } else {
+                                    val login = account["login"]?.jsonPrimitive?.content ?: ""
+                                    val name = runCatching { account["name"]?.jsonPrimitive?.content }.getOrNull()?.takeIf { it != "null" } ?: ""
+                                    Store.updateSettings { it.copy(githubToken = ghToken.trim(), githubUser = login, githubName = name) }
+                                    haptic(HapticFeedbackType.LongPress)
+                                }
+                            } else connectError = err
+                        }
+                    }, enabled = !connecting && ghToken.isNotBlank(), shape = RoundedCornerShape(12.dp)) {
+                        if (connecting) {
+                            CircularProgressIndicator(Modifier.size(14.dp), strokeWidth = 2.dp, color = MaterialTheme.colorScheme.onPrimary)
+                            Spacer(Modifier.width(8.dp))
+                        }
+                        Text(if (connecting) "Connecting…" else "Connect GitHub", fontSize = 13.sp)
+                    }
+                    Spacer(Modifier.width(10.dp))
+                    TextButton(onClick = {
+                        runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://github.com/settings/tokens"))) }
+                    }) { Text("Create token", fontSize = 12.sp) }
+                }
+                if (connectError.isNotBlank()) {
+                    Spacer(Modifier.height(6.dp))
+                    Text(connectError, fontSize = 11.sp, lineHeight = 14.sp, color = MaterialTheme.colorScheme.error)
+                }
+                Spacer(Modifier.height(6.dp))
+                Text("Classic token with repo + workflow scopes — verified when you connect. Documents & files work without it.",
+                    fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
             Spacer(Modifier.height(12.dp))
             Text("Max agent turns per run", fontSize = 14.sp, fontWeight = FontWeight.Medium)

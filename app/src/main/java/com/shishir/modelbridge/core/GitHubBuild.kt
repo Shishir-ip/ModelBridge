@@ -54,6 +54,46 @@ class GitHubBuild(
     companion object {
         const val WORKFLOW_PATH = ".github/workflows/build.yml"
 
+        /** Extract GitHub's human-readable error message from an API error body. */
+        fun apiError(body: String): String {
+            val msg = runCatching {
+                Json { ignoreUnknownKeys = true }.parseToJsonElement(body).jsonObject["message"]?.jsonPrimitive?.content
+            }.getOrNull()
+            return if (msg.isNullOrBlank()) body.take(160) else msg
+        }
+
+        /**
+         * Validate a token and return (account, error, scope header).
+         * Blocking — run on IO. The scope header is empty for fine-grained tokens.
+         */
+        fun verifyToken(token: String): Triple<JsonObject?, String, String> {
+            if (token.isBlank()) return Triple(null, "Token is empty.", "")
+            return try {
+                val c = OkHttpClient.Builder().connectTimeout(15, TimeUnit.SECONDS).readTimeout(30, TimeUnit.SECONDS).build()
+                val req = Request.Builder().url("https://api.github.com/user")
+                    .header("Authorization", "Bearer $token")
+                    .header("Accept", "application/vnd.github+json")
+                    .header("User-Agent", "ModelBridge-Agent").build()
+                c.newCall(req).execute().use { resp ->
+                    val body = resp.body?.string() ?: ""
+                    if (resp.code == 200) {
+                        val o = Json { ignoreUnknownKeys = true }.parseToJsonElement(body).jsonObject
+                        Triple(o, "", resp.header("X-OAuth-Scopes") ?: "")
+                    } else Triple(null, "GitHub rejected the token (HTTP ${resp.code}): ${apiError(body)}", "")
+                }
+            } catch (e: Exception) {
+                Triple(null, "Network error: ${e.message ?: e.javaClass.simpleName}", "")
+            }
+        }
+
+        /** Build scopes missing from a classic token's X-OAuth-Scopes header.
+         *  Blank header (fine-grained token) → nothing reported. */
+        fun missingBuildScopes(scopesHeader: String): List<String> {
+            if (scopesHeader.isBlank()) return emptyList()
+            val granted = scopesHeader.split(',').map { it.trim() }
+            return listOf("repo", "workflow").filter { it !in granted }
+        }
+
         val WORKFLOW_YAML = """
 name: Build APK
 on:
@@ -90,20 +130,70 @@ jobs:
             name.trim().lowercase().replace(Regex("[^A-Za-z0-9._-]"), "-").trim('-').ifEmpty { "agent-app" }.take(90)
     }
 
+    /**
+     * Guarantee the repo has at least one commit on [branch]; returns an error string or null.
+     * Handles the auto_init race (first commit lands asynchronously) and pre-existing READMEs
+     * (Contents API requires the current file sha on update, else 422).
+     */
+    private fun ensureInitialized(owner: String, repo: String, branch: String): String? {
+        var last = ""
+        for (attempt in 0 until 8) {
+            if (isCancelled()) return "Stopped"
+            val (refCode, _) = api("GET", "/repos/$owner/$repo/git/ref/heads/$branch")
+            if (refCode == 200) return null
+            val (gc, gb) = api("GET", "/repos/$owner/$repo/contents/README.md")
+            val sha = if (gc == 200) obj(gb)["sha"]?.jsonPrimitive?.content else null
+            val payload = buildJsonObject {
+                put("message", "Initialize repository")
+                put("content", android.util.Base64.encodeToString("# $repo\n".toByteArray(), android.util.Base64.NO_WRAP))
+                if (sha != null) put("sha", sha)
+            }.toString()
+            val (ic, ib) = api("PUT", "/repos/$owner/$repo/contents/README.md", payload)
+            if (ic == 200 || ic == 201) {
+                val (rc2, _) = api("GET", "/repos/$owner/$repo/git/ref/heads/$branch")
+                if (rc2 == 200) return null
+            }
+            last = "HTTP $ic: ${apiError(ib)}"
+            Thread.sleep(1500)
+        }
+        return "Error: repository never became ready ($last). Delete the empty repo $owner/$repo on GitHub, then run github_build again."
+    }
+
+    /** Upload a blob; on 409 (empty repo) initialize once and retry. */
+    private fun postBlob(owner: String, repo: String, branch: String, b64: String): Pair<Int, String> {
+        val payload = buildJsonObject { put("content", b64); put("encoding", "base64") }.toString()
+        val first = api("POST", "/repos/$owner/$repo/git/blobs", payload)
+        if (first.first == 409 && ensureInitialized(owner, repo, branch) == null)
+            return api("POST", "/repos/$owner/$repo/git/blobs", payload)
+        return first
+    }
+
     /** Blocking; run on IO. [status] receives human-readable progress lines. */
     fun run(root: File, repoName: String, commitMessage: String, status: (String) -> Unit): String {
-        if (token.isBlank()) return "Error: no GitHub token configured. Ask the user to add a GitHub personal access token (repo + workflow scopes) in Settings → Agent."
+        if (token.isBlank()) return "Error: no GitHub token configured. Ask the user to connect GitHub (classic token with repo + workflow scopes) in Settings → Agent."
         try {
             status("Connecting to GitHub…")
             val (userCode, userBody) = api("GET", "/user")
-            if (userCode != 200) return "Error: GitHub token rejected (HTTP $userCode). Ask the user to check the token in Settings → Agent."
+            if (userCode != 200) return "Error: GitHub token rejected (HTTP $userCode): ${apiError(userBody)}. Ask the user to reconnect in Settings → Agent."
             val owner = obj(userBody)["login"]?.jsonPrimitive?.content ?: return "Error: could not read GitHub user."
             val repo = sanitizeRepoName(repoName)
 
             status("Preparing repository $owner/$repo…")
-            val (createCode, _) = api("POST", "/user/repos",
-                buildJsonObject { put("name", repo); put("private", true); put("description", "Built by ModelBridge Agent") }.toString())
-            if (createCode != 201 && createCode != 422) return "Error: could not create repo (HTTP $createCode)."
+            val (createCode, createBody) = api("POST", "/user/repos",
+                buildJsonObject { put("name", repo); put("private", true); put("auto_init", true); put("description", "Built by ModelBridge Agent") }.toString())
+            if (createCode != 201 && createCode != 422) return "Error: could not create repo (HTTP $createCode): ${apiError(createBody)}"
+
+            // The Git Data API returns 409 "Git Repository is empty" until the repo has a commit.
+            // auto_init's first commit can land asynchronously, and a pre-existing repo may use a
+            // different default branch — so read the real branch, then wait for / create commit #1.
+            var branch = "main"
+            for (i in 0 until 5) {
+                val (rc, rb) = api("GET", "/repos/$owner/$repo")
+                if (rc == 200) { branch = obj(rb)["default_branch"]?.jsonPrimitive?.content ?: "main"; break }
+                Thread.sleep(1000)
+            }
+            val initErr = ensureInitialized(owner, repo, branch)
+            if (initErr != null) return initErr
 
             // collect project files
             val files = root.walkTopDown()
@@ -125,28 +215,26 @@ jobs:
                 if (isCancelled()) return "Stopped"
                 val rel = f.relativeTo(root).path.replace('\\', '/')
                 val b64 = android.util.Base64.encodeToString(f.readBytes(), android.util.Base64.NO_WRAP)
-                val (code, body) = api("POST", "/repos/$owner/$repo/git/blobs",
-                    buildJsonObject { put("content", b64); put("encoding", "base64") }.toString())
-                if (code != 201) return "Error: blob upload failed for $rel (HTTP $code)."
+                val (code, body) = postBlob(owner, repo, branch, b64)
+                if (code != 201) return "Error: blob upload failed for $rel (HTTP $code): ${apiError(body)}"
                 val sha = obj(body)["sha"]?.jsonPrimitive?.content ?: continue
                 treeEntries.add(buildJsonObject { put("path", rel); put("mode", "100644"); put("type", "blob"); put("sha", sha) })
             }
             if (!hasWorkflow) {
                 val b64 = android.util.Base64.encodeToString(WORKFLOW_YAML.toByteArray(), android.util.Base64.NO_WRAP)
-                val (code, body) = api("POST", "/repos/$owner/$repo/git/blobs",
-                    buildJsonObject { put("content", b64); put("encoding", "base64") }.toString())
-                if (code == 201) {
-                    val sha = obj(body)["sha"]?.jsonPrimitive?.content
-                    if (sha != null) treeEntries.add(buildJsonObject { put("path", WORKFLOW_PATH); put("mode", "100644"); put("type", "blob"); put("sha", sha) })
-                }
+                val (code, body) = postBlob(owner, repo, branch, b64)
+                if (code != 201) return "Error: workflow upload failed (HTTP $code): ${apiError(body)}"
+                val sha = obj(body)["sha"]?.jsonPrimitive?.content ?: return "Error: workflow blob sha missing."
+                treeEntries.add(buildJsonObject { put("path", WORKFLOW_PATH); put("mode", "100644"); put("type", "blob"); put("sha", sha) })
             }
 
-            val (_, treeBody) = api("POST", "/repos/$owner/$repo/git/trees",
+            val (treeCode, treeBody) = api("POST", "/repos/$owner/$repo/git/trees",
                 buildJsonObject { putJsonArray("tree") { treeEntries.forEach { add(it) } } }.toString())
-            val treeSha = obj(treeBody)["sha"]?.jsonPrimitive?.content ?: return "Error: tree creation failed."
+            val treeSha = obj(treeBody)["sha"]?.jsonPrimitive?.content
+                ?: return "Error: tree creation failed (HTTP $treeCode): ${apiError(treeBody)}"
 
             // parent commit if branch exists
-            val (refCode, refBody) = api("GET", "/repos/$owner/$repo/git/ref/heads/main")
+            val (refCode, refBody) = api("GET", "/repos/$owner/$repo/git/ref/heads/$branch")
             val parent = if (refCode == 200) obj(obj(refBody)["object"]?.toString() ?: "{}")["sha"]?.jsonPrimitive?.content else null
 
             val commitBody = buildJsonObject {
@@ -155,18 +243,18 @@ jobs:
                 if (parent != null) putJsonArray("parents") { add(parent) }
             }.toString()
             val (commitCode, commitResp) = api("POST", "/repos/$owner/$repo/git/commits", commitBody)
-            if (commitCode != 201) return "Error: commit failed (HTTP $commitCode)."
+            if (commitCode != 201) return "Error: commit failed (HTTP $commitCode): ${apiError(commitResp)}"
             val commitSha = obj(commitResp)["sha"]?.jsonPrimitive?.content ?: return "Error: commit sha missing."
 
             val refPayload = buildJsonObject { put("sha", commitSha); put("force", true) }.toString()
-            val refResult = if (parent != null) api("PATCH", "/repos/$owner/$repo/git/refs/heads/main", refPayload)
-            else api("POST", "/repos/$owner/$repo/git/refs", buildJsonObject { put("ref", "refs/heads/main"); put("sha", commitSha) }.toString())
-            if (refResult.first !in 200..299) return "Error: branch update failed (HTTP ${refResult.first})."
+            val refResult = if (parent != null) api("PATCH", "/repos/$owner/$repo/git/refs/heads/$branch", refPayload)
+            else api("POST", "/repos/$owner/$repo/git/refs", buildJsonObject { put("ref", "refs/heads/$branch"); put("sha", commitSha) }.toString())
+            if (refResult.first !in 200..299) return "Error: branch update failed (HTTP ${refResult.first}): ${apiError(refResult.second)}"
 
             status("Triggering cloud build…")
             val dispatchAt = System.currentTimeMillis()
             val (dispCode, dispBody) = api("POST", "/repos/$owner/$repo/actions/workflows/build.yml/dispatches",
-                buildJsonObject { put("ref", "main") }.toString())
+                buildJsonObject { put("ref", branch) }.toString())
             if (dispCode != 204) return "Error: could not trigger workflow (HTTP $dispCode): ${dispBody.take(200)}"
 
             // find the run

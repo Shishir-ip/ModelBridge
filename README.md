@@ -95,7 +95,7 @@ The **Agent** tab works like Codex / Claude Code: you give it a task in plain la
 - **Real files on your phone** — projects are created/edited in a workspace you can browse in-app (syntax-highlighted editor), export as ZIP, or share.
 - **Documents, fully on-device** — ask for *"a paper on Bangladesh rivers in PDF"* and it researches, writes, and generates a real formatted **PDF** (Android `PdfDocument`), **DOCX** (valid Word XML), or **TXT/Markdown** — no cloud build needed.
 - **Live HTML preview** — generated web projects run in the built-in WebView.
-- **Signed APK builds** — for *"build me an Android app"*, the agent writes the whole project, pushes it to a private GitHub repo, and triggers a **GitHub Actions** workflow that compiles and signs the APK; ModelBridge polls, downloads the artifact, and pops the installer. One-time setup: paste a GitHub token in **Settings → Agent**.
+- **Signed APK builds** — for *"build me an Android app"*, the agent writes the whole project, pushes it to a private GitHub repo, and triggers a **GitHub Actions** workflow that compiles and signs the APK; ModelBridge polls, downloads the artifact, and pops the installer. One-time setup: **Settings → Agent → Connect GitHub** with a classic token (`repo` + `workflow` scopes). The token is verified on connect (account + scopes) and the connection stays active until you press Disconnect.
 - **Key rotation mid-task** — if a key hits its rate limit while the agent is thinking or writing, it switches to the next key (even cross-provider) and keeps going. The answer badge shows which key responded and how many switches happened.
 
 | Task | Needs GitHub? |

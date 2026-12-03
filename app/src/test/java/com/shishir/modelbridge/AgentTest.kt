@@ -155,6 +155,15 @@ class AgentTest {
         assertTrue(GitHubBuild.WORKFLOW_YAML.contains("upload-artifact"))
     }
 
+    @Test fun tokenScopeCheck() {
+        // Fine-grained tokens send no scope header → nothing reported.
+        assertEquals(emptyList<String>(), GitHubBuild.missingBuildScopes(""))
+        assertEquals(emptyList<String>(), GitHubBuild.missingBuildScopes("repo, workflow"))
+        assertEquals(emptyList<String>(), GitHubBuild.missingBuildScopes("delete:packages, delete_repo, repo, workflow, write:packages"))
+        assertEquals(listOf("workflow"), GitHubBuild.missingBuildScopes("repo"))
+        assertEquals(listOf("repo", "workflow"), GitHubBuild.missingBuildScopes("public_repo, gist"))
+    }
+
     @Test fun titleFor() {
         assertEquals("New task", AgentEngine.titleFor(""))
         assertEquals("short", AgentEngine.titleFor("short"))

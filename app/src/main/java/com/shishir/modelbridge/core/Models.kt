@@ -120,6 +120,8 @@ data class AppSettings(
     val defaultProfileId: String = "",
     val voiceEngine: String = "auto",      // auto (ChatGPT → keys) | chatgpt | keys
     val githubToken: String = "",           // PAT for agent cloud builds (repo + workflow scopes)
+    val githubUser: String = "",            // connected account login (empty = not connected)
+    val githubName: String = "",            // connected account display name
     val agentMaxTurns: Int = 30
 )
 
