@@ -63,6 +63,7 @@ Clean black & white Material 3 design · light / dark / auto theme · smooth ani
 - **Reliable background server** — foreground service + persistent notification, wake lock & Wi-Fi lock, survives screen-off
 - **Quick Settings tile** — toggle the local server straight from the notification shade, no need to open the app
 - **In-app updates** — checks GitHub releases, shows what's new, downloads with progress and installs
+- **Crash-safe storage** — every save keeps a local backup; if a save ever becomes unreadable, ModelBridge restores the backup instead of wiping your data, preserves the damaged file for recovery, and re-lists orphaned agent workspaces. Chat images are stored on disk so the state file stays small
 - **Test button** — verify any key + model straight from the vault
 
 ## Setup (2 minutes)

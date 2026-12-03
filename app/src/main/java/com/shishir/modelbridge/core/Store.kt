@@ -8,37 +8,44 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
-import kotlinx.serialization.json.Json
 import java.io.File
 import java.net.Inet4Address
 import java.net.NetworkInterface
 
 object Store {
-    private val json = Json { ignoreUnknownKeys = true; encodeDefaults = true; prettyPrint = false }
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private lateinit var file: File
 
     private val _state = MutableStateFlow(PersistedState())
     val state: StateFlow<PersistedState> = _state
 
+    private val _recoveryNotice = MutableStateFlow<String?>(null)
+    val recoveryNotice: StateFlow<String?> = _recoveryNotice
+
     fun init(context: Context) {
         if (::file.isInitialized) return
-        file = File(context.applicationContext.filesDir, "modelbridge_state.json")
-        runCatching {
-            if (file.exists()) _state.value = json.decodeFromString(PersistedState.serializer(), file.readText())
-        }
+        val dir = context.applicationContext.filesDir
+        file = File(dir, StateFile.MAIN)
+        val result = StateFile.load(dir)
         // server cannot survive process death; reset flags
-        _state.update { it.copy(serverRunning = false, serverStarting = false) }
+        _state.value = result.state.copy(serverRunning = false, serverStarting = false)
+        if (result.notice.isNotEmpty()) _recoveryNotice.value = result.notice
+        // move legacy inline base64 images out of the state file (keeps it small & decode-safe);
+        // runs off the main thread so a large legacy file cannot cause an ANR
+        val appContext = context.applicationContext
+        scope.launch {
+            val before = _state.value
+            _state.update { Attachments.migrateInline(appContext, it) }
+            if (_state.value !== before) persist()
+        }
     }
+
+    fun dismissRecoveryNotice() { _recoveryNotice.value = null }
 
     private fun persist() {
         val snapshot = _state.value
         scope.launch {
-            runCatching {
-                val tmp = File(file.parentFile, "state.tmp")
-                tmp.writeText(json.encodeToString(PersistedState.serializer(), snapshot))
-                tmp.renameTo(file)
-            }
+            runCatching { StateFile.save(file.parentFile, snapshot) }
         }
     }
 

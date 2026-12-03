@@ -457,6 +457,7 @@ private fun ConversationView(session: ChatSession, onBack: () -> Unit, onOpenKey
     var webReady by remember { mutableStateOf(false) }
     val lastRender = remember { mutableLongStateOf(0L) }
     val lastSave = remember { mutableLongStateOf(0L) }
+    val attCache = remember(session.id) { HashMap<String, String>() }
     val assetLoader = remember {
         WebViewAssetLoader.Builder()
             .addPathHandler("/assets/", WebViewAssetLoader.AssetsPathHandler(context))
@@ -468,7 +469,15 @@ private fun ConversationView(session: ChatSession, onBack: () -> Unit, onOpenKey
         val now = SystemClock.elapsedRealtime()
         if (!force && now - lastRender.longValue < 200) return
         lastRender.longValue = now
-        val json = chatJson.encodeToString(ListSerializer(ChatMessage.serializer()), messages)
+        // resolve disk-backed images for display (cached per file path)
+        val display = messages.map { m ->
+            if (m.attachments.none { it.isImage && it.filePath.isNotEmpty() }) m
+            else m.copy(attachments = m.attachments.map { a ->
+                if (a.isImage && a.filePath.isNotEmpty()) a.copy(data = attCache.getOrPut(a.filePath) { Attachments.resolve(a) })
+                else a
+            })
+        }
+        val json = chatJson.encodeToString(ListSerializer(ChatMessage.serializer()), display)
         val opts = "{\"dark\":$dark,\"streaming\":${streaming && !final},\"pending\":$pending,\"force\":$force}"
         wv.evaluateJavascript("renderChat(${JSONObject.quote(json)}, $opts)", null)
     }
@@ -549,7 +558,11 @@ private fun ConversationView(session: ChatSession, onBack: () -> Unit, onOpenKey
         var content = text
         val atts = mutableListOf<ChatAttachment>()
         for (p in pendingAtt) {
-            if (p.isImage) atts.add(ChatAttachment(p.name, p.mimeType, p.payload, true))
+            if (p.isImage) {
+                // store the image on disk, not inside the state JSON (keeps the state file small)
+                val path = Attachments.saveBase64(context, p.payload)
+                atts.add(ChatAttachment(p.name, p.mimeType, if (path != null) "" else p.payload, true, path ?: ""))
+            }
             else {
                 content += "\n\n[Attached file: ${p.name}]\n```\n${p.payload}\n```"
                 atts.add(ChatAttachment(p.name, p.mimeType, "", false))

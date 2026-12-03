@@ -130,7 +130,7 @@ enum class LogType { SUCCESS, SWITCH, ERROR, INFO }
 @Serializable
 data class LogEntry(
     val time: Long = System.currentTimeMillis(),
-    val type: LogType,
+    val type: LogType = LogType.INFO,
     val keyLabel: String = "",
     val provider: String = "",
     val model: String = "",
@@ -144,8 +144,9 @@ data class LogEntry(
 data class ChatAttachment(
     val name: String = "",
     val mimeType: String = "",
-    val data: String = "",        // base64 for images; empty for text files (inlined into content)
-    val isImage: Boolean = false
+    val data: String = "",        // legacy inline base64; new images live on disk (filePath)
+    val isImage: Boolean = false,
+    val filePath: String = ""     // absolute path of the image file in app storage
 )
 
 @Serializable

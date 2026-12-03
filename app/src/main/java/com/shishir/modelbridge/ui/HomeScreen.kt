@@ -48,6 +48,7 @@ fun BridgeLogo(modifier: Modifier = Modifier, color: Color = MaterialTheme.color
 @Composable
 fun HomeScreen(onStartServer: () -> Unit, onOpenKeys: () -> Unit, onOpenSettings: () -> Unit, onOpenAbout: () -> Unit) {
     val state by Store.state.collectAsState()
+    val recoveryNotice by Store.recoveryNotice.collectAsState()
     val haptic = mbHaptic()
     val context = androidx.compose.ui.platform.LocalContext.current
     var ip by remember { mutableStateOf(Net.localIpv4()) }
@@ -86,6 +87,23 @@ fun HomeScreen(onStartServer: () -> Unit, onOpenKeys: () -> Unit, onOpenSettings
             }
         }
         Spacer(Modifier.height(14.dp))
+
+        // ---- Data recovery notice (shown only if a save had to be restored) ----
+        recoveryNotice?.let { msg ->
+            MbCard(Modifier.fillMaxWidth()) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Icon(Icons.Rounded.Info, null, Modifier.size(18.dp), tint = Accent.amber)
+                    Spacer(Modifier.width(8.dp))
+                    Text(msg, fontSize = 12.sp, modifier = Modifier.weight(1f),
+                        color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    IconButton(onClick = { Store.dismissRecoveryNotice() }) {
+                        Icon(Icons.Rounded.Close, "Dismiss", Modifier.size(16.dp),
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                }
+            }
+            Spacer(Modifier.height(10.dp))
+        }
 
         // ---- Server control ----
         MbCard {

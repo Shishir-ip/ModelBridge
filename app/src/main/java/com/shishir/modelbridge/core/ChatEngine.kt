@@ -35,16 +35,19 @@ class ChatEngine {
                 if (systemPrompt.isNotBlank()) addJsonObject { put("role", "system"); put("content", systemPrompt) }
                 for (m in history) {
                     if (m.error || (m.content.isBlank() && m.attachments.none { it.isImage })) continue
-                    val images = m.attachments.filter { it.isImage && it.data.isNotEmpty() }
+                    val images = m.attachments.filter { it.isImage }.mapNotNull { img ->
+                        val b64 = Attachments.resolve(img)
+                        if (b64.isEmpty()) null else img to b64
+                    }
                     if (m.role == "user" && images.isNotEmpty()) {
                         addJsonObject {
                             put("role", "user")
                             putJsonArray("content") {
                                 if (m.content.isNotBlank()) addJsonObject { put("type", "text"); put("text", m.content) }
-                                for (img in images) addJsonObject {
+                                for ((img, b64) in images) addJsonObject {
                                     put("type", "image_url")
                                     putJsonObject("image_url") {
-                                        put("url", "data:${img.mimeType};base64,${img.data}")
+                                        put("url", "data:${img.mimeType};base64,$b64")
                                     }
                                 }
                             }

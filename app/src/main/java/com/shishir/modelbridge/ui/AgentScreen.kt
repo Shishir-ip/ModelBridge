@@ -100,6 +100,26 @@ private fun AgentListView(onOpen: (String) -> Unit, onOpenKeys: () -> Unit) {
     val context = LocalContext.current
     var deleteId by remember { mutableStateOf<String?>(null) }
 
+    // Recover workspaces whose session metadata was lost (e.g. an old state-file failure):
+    // the project files are still on disk — re-list them so they can be opened/exported again.
+    LaunchedEffect(Unit) {
+        val known = Store.state.value.agentSessions.map { it.id }.toSet()
+        val orphans = runCatching {
+            File(context.filesDir, "agent_workspaces").listFiles()
+                ?.filter { it.isDirectory && it.name !in known } ?: emptyList()
+        }.getOrDefault(emptyList())
+        for (d in orphans) {
+            Store.upsertAgentSession(
+                AgentSession(
+                    id = d.name,
+                    title = "Recovered task (${d.name.take(8)})",
+                    createdAt = d.lastModified(),
+                    updatedAt = d.lastModified()
+                )
+            )
+        }
+    }
+
     Box(Modifier.fillMaxSize()) {
         Column(Modifier.fillMaxSize().padding(horizontal = 16.dp)) {
             Spacer(Modifier.height(12.dp))
