@@ -120,6 +120,14 @@ mjx-container[display="true"]{margin:.6em 0 !important;}
 .artifact button{background:var(--bubble); color:var(--bubblefg); border:none; border-radius:7px; font-size:11px;
   padding:3px 10px; font-weight:700; cursor:pointer; flex-shrink:0;}
 .artifact button:active{opacity:.6;}
+.actions{display:flex; gap:2px; margin-top:6px;}
+.iconbtn{background:none; border:none; color:var(--muted); padding:6px; border-radius:8px; cursor:pointer; display:flex; align-items:center;}
+.iconbtn:active{opacity:.5; background:var(--codebg);}
+.iconbtn svg{width:16px; height:16px;}
+.imgs.assistant-imgs{justify-content:flex-start; margin:.5em 0;}
+.imgs.assistant-imgs img{max-width:260px; max-height:260px; border-radius:14px; border:1px solid var(--border); object-fit:contain;}
+.imgprev{padding:0 12px 10px;}
+.imgprev img{max-width:100%; max-height:240px; border-radius:10px; border:1px solid var(--border);}
 </style>
 <script>
 window.MathJax = {
@@ -197,18 +205,31 @@ window.MathJax = {
   window.copyCode = function(id){ if (window.MB && codes[id]) MB.copy(codes[id].code); };
   window.runHtml = function(id){ if (window.MB && codes[id]) MB.runHtml(codes[id].code); };
   window.copyMsg = function(i){ if (window.MB && msgs[i]) MB.copy(msgs[i].content); };
+  window.regen = function(){ if (window.MB && MB.regenerate) MB.regenerate(); };
+  window.regenAgent = function(){ if (window.MB && MB.regenerateAgent) MB.regenerateAgent(); };
 
-  function messageHtml(m, i, streamingLast){
+  var SVG_COPY = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>';
+  var SVG_REGEN = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="23 4 23 10 17 10"/><polyline points="1 20 1 14 7 14"/><path d="M3.51 9a9 9 0 0 1 14.85-3.36L23 10M1 14l4.64 4.36A9 9 0 0 0 20.49 15"/></svg>';
+
+  function actionsHtml(copyIdx, showRegen, regenFn){
+    var h = '<div class="actions"><button class="iconbtn" title="Copy" onclick="copyMsg(' + copyIdx + ')">' + SVG_COPY + '</button>';
+    if (showRegen) h += '<button class="iconbtn" title="Regenerate" onclick="' + regenFn + '()">' + SVG_REGEN + '</button>';
+    return h + '</div>';
+  }
+
+  function imgsHtml(atts, cls){
+    var imgs = (atts || []).filter(function(a){ return a.isImage && a.data; });
+    if (!imgs.length) return '';
+    return '<div class="imgs ' + cls + '">' + imgs.map(function(a){
+      return '<img src="data:' + esc(a.mimeType) + ';base64,' + a.data + '" alt="' + esc(a.name) + '">';
+    }).join('') + '</div>';
+  }
+
+  function messageHtml(m, i, streamingLast, showRegen){
     if (m.role === 'user'){
       var atts = m.attachments || [];
-      var imgs = atts.filter(function(a){ return a.isImage && a.data; });
       var files = atts.filter(function(a){ return !a.isImage; });
-      var inner = '';
-      if (imgs.length){
-        inner += '<div class="imgs">' + imgs.map(function(a){
-          return '<img src="data:' + esc(a.mimeType) + ';base64,' + a.data + '" alt="' + esc(a.name) + '">';
-        }).join('') + '</div>';
-      }
+      var inner = imgsHtml(atts, '');
       if (files.length){
         inner += '<div class="imgs">' + files.map(function(a){
           return '<span class="attchip">&#128206;<span>' + esc(a.name) + '</span></span>';
@@ -224,12 +245,13 @@ window.MathJax = {
     if (m.provider || m.keyLabel){
       var who = esc(m.keyLabel || m.provider) + (m.model ? ' · ' + esc(m.model) : '');
       var sw = m.switches > 0 ? '<span class="sw">switched ×' + m.switches + '</span>' : '';
-      meta = '<div class="meta"><span class="who">' + who + '</span>' + sw +
-        '<button class="mini" onclick="copyMsg(' + i + ')">Copy</button></div>';
+      meta = '<div class="meta"><span class="who">' + who + '</span>' + sw + '</div>';
     }
     var body = m.content ? renderMarkdown(m.content) : '';
+    body += imgsHtml(m.attachments, 'assistant-imgs');
     if (streamingLast) body += '<span class="cursor"></span>';
-    return '<div class="msg assistant">' + meta + '<div class="md">' + body + '</div></div>';
+    var actions = (!streamingLast && (m.content || (m.attachments || []).length)) ? actionsHtml(i, showRegen, 'regen') : '';
+    return '<div class="msg assistant">' + meta + '<div class="md">' + body + '</div>' + actions + '</div>';
   }
 
   window.renderChat = function(json, opts){
@@ -238,10 +260,13 @@ window.MathJax = {
     var el = document.scrollingElement || document.documentElement;
     var nearBottom = el.scrollHeight - el.scrollTop - window.innerHeight < 140;
     document.body.setAttribute('data-theme', opts.dark ? 'dark' : 'light');
+    var lastAssistant = -1;
+    for (var k = msgs.length - 1; k >= 0; k--){ if (msgs[k].role === 'assistant' && !msgs[k].error){ lastAssistant = k; break; } }
     var html = '';
     for (var i = 0; i < msgs.length; i++){
       var last = i === msgs.length - 1;
-      html += messageHtml(msgs[i], i, opts.streaming && last && msgs[i].role === 'assistant');
+      var showRegen = i === lastAssistant && !opts.streaming && !opts.pending;
+      html += messageHtml(msgs[i], i, opts.streaming && last && msgs[i].role === 'assistant', showRegen);
     }
     if (opts.pending){
       html += '<div class="msg assistant"><div class="typing"><i></i><i></i><i></i></div></div>';
@@ -259,15 +284,18 @@ window.MathJax = {
   // ---------------- agent view ----------------
   var TOOL_ICONS = { write_file:'\u270F\uFE0F', edit_file:'\u270F\uFE0F', read_file:'\uD83D\uDCC4', list_files:'\uD83D\uDCC1',
     delete_file:'\uD83D\uDDD1\uFE0F', web_search:'\uD83D\uDD0D', web_fetch:'\uD83C\uDF10', make_pdf:'\uD83D\uDCC5',
-    make_docx:'\uD83D\uDCC3', github_build:'\uD83D\uDD28', set_plan:'\uD83D\uDCCB' };
-  var ART_EXT = ['pdf','docx','txt','md','html','apk','csv'];
+    make_docx:'\uD83D\uDCC3', make_pptx:'\uD83D\uDCCA', generate_image:'\uD83C\uDFA8', fetch_image:'\uD83D\uDDBC\uFE0F',
+    github_build:'\uD83D\uDD28', github_release:'\uD83D\uDE80', set_plan:'\uD83D\uDCCB' };
+  var ART_EXT = ['pdf','docx','pptx','txt','md','html','apk','csv','png','jpg','jpeg','webp','svg','zip','json'];
+  var IMG_TOOLS = ['generate_image','fetch_image'];
 
   function toolSummary(name, args){
     try {
       var a = JSON.parse(args || '{}');
       if (name === 'web_search') return a.query || '';
-      if (name === 'web_fetch') return a.url || '';
+      if (name === 'web_fetch' || name === 'fetch_image') return a.url || '';
       if (name === 'github_build') return a.repo_name || '';
+      if (name === 'generate_image') return (a.prompt || '').slice(0, 70);
       if (name === 'make_pdf' || name === 'make_docx') return a.title || a.path || '';
       return a.path || '';
     } catch(e){ return ''; }
@@ -277,7 +305,8 @@ window.MathJax = {
     var out = [];
     try {
       var a = JSON.parse(st.args || '{}');
-      if ((st.tool === 'write_file' || st.tool === 'make_pdf' || st.tool === 'make_docx') && a.path){
+      if ((st.tool === 'write_file' || st.tool === 'make_pdf' || st.tool === 'make_docx' ||
+           st.tool === 'make_pptx' || st.tool === 'generate_image' || st.tool === 'fetch_image') && a.path){
         var ext = a.path.split('.').pop().toLowerCase();
         if (ART_EXT.indexOf(ext) >= 0) out.push({ path: a.path, install: ext === 'apk' });
       }
@@ -339,6 +368,15 @@ window.MathJax = {
       }
       h += '</div>';
     }
+    // inline preview for generated/downloaded images
+    if (IMG_TOOLS.indexOf(st.tool) >= 0 && state === 'done' && window.__mbWorkspace){
+      try {
+        var p = JSON.parse(st.args || '{}').path;
+        if (p) h += '<div class="imgprev"><img src="https://appassets.androidplatform.net/workspaces/' +
+          encodeURIComponent(window.__mbWorkspace) + '/' + encodeURI(p).replace(/%25/g,'%') +
+          '" onerror="this.parentNode.style.display=\'none\'" onclick="openArtifact(\'' + esc(p) + '\')"></div>';
+      } catch(e){}
+    }
     return h + '</div>';
   }
 
@@ -346,20 +384,26 @@ window.MathJax = {
     var steps = JSON.parse(json);
     msgs = steps.filter(function(s){ return s.kind === 'text'; }).map(function(s){ return { content: s.content }; });
     codes = [];
+    window.__mbWorkspace = opts.workspace || '';
     var el = document.scrollingElement || document.documentElement;
     var nearBottom = el.scrollHeight - el.scrollTop - window.innerHeight < 140;
     document.body.setAttribute('data-theme', opts.dark ? 'dark' : 'light');
+    var lastText = -1;
+    for (var k = steps.length - 1; k >= 0; k--){ if (steps[k].kind === 'text'){ lastText = k; break; } }
     var html = '';
     for (var i = 0; i < steps.length; i++){
       var st = steps[i];
       if (st.kind === 'user'){
-        html += '<div class="msg user"><div class="stack"><div class="bubble">' + esc(st.content) + '</div></div></div>';
+        var uinner = imgsHtml(st.attachments, '');
+        if (st.content) uinner += '<div class="bubble">' + esc(st.content) + '</div>';
+        html += '<div class="msg user"><div class="stack">' + uinner + '</div></div>';
       } else if (st.kind === 'text'){
         var who = esc(st.keyLabel || '') + (st.model ? ' \u00B7 ' + esc(st.model) : '');
         var sw = st.switches > 0 ? '<span class="sw">switched \u00D7' + st.switches + '</span>' : '';
         var mi = msgs.findIndex(function(m){ return m.content === st.content; });
-        html += '<div class="msg assistant"><div class="meta"><span class="who">' + who + '</span>' + sw +
-          '<button class="mini" onclick="copyMsg(' + mi + ')">Copy</button></div><div class="md">' + renderMarkdown(st.content) + '</div></div>';
+        var showRegen = i === lastText && !opts.running && !opts.pending;
+        html += '<div class="msg assistant"><div class="meta"><span class="who">' + who + '</span>' + sw + '</div>' +
+          '<div class="md">' + renderMarkdown(st.content) + '</div>' + actionsHtml(mi, showRegen, 'regenAgent') + '</div>';
       } else if (st.kind === 'plan'){
         html += planHtml(st);
       } else if (st.kind === 'tool'){

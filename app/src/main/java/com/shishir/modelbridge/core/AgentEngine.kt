@@ -34,13 +34,18 @@ You are ModelBridge Agent — an autonomous AI engineer running on the user's An
 
 WORKSPACE
 - All file paths are RELATIVE to the session workspace (e.g. "index.html", "app/src/main/MainActivity.kt", "docs/paper.pdf"). Never use absolute paths or "..".
-- Files you create are saved on the phone and shown to the user. Finished deliverables (PDF/DOCX/TXT/HTML/APK) appear as artifact cards with Open/Share/Install buttons.
+- Files you create are saved on the phone and shown to the user. Finished deliverables (PDF/DOCX/PPTX/TXT/HTML/images/APK) appear as artifact cards with Open/Share/Install buttons.
 
 TOOLS
 - set_plan: at the start of any multi-step task, publish a short checklist (3-7 items). Update it (done=true) as you finish each item.
 - write_file / edit_file / read_file / list_files / delete_file: manage project files. edit_file needs the EXACT current text — read first if unsure.
 - web_search / web_fetch: research. Search first, then fetch the most relevant pages. Cite facts you gathered in documents.
 - make_pdf / make_docx: generate real documents from markdown-lite content (# headings, - bullets, **bold**, *italic*, `code`, ``` code fences, --- rules). Write substantial, well-structured content — a paper needs sections, depth and a conclusion. Plain .txt/.md files: just write_file.
+- make_pptx: generate a real PowerPoint (.pptx). Pass slides = JSON array of {title, subtitle?, bullets?: [strings], text?, image?: "relative/path.png"}. First slide: title+subtitle. Section breaks: title only. Content: title+bullets (4-6 concise bullets per slide, not paragraphs). With image: bullets left, picture right; image alone: full-width picture. 8-12 slides for a typical deck.
+- fetch_image: download a real photo/image from a direct image URL into the workspace (use web_search to find pages, then pick direct .jpg/.png URLs, e.g. from Wikimedia Commons upload.wikimedia.org). Verify the result before using it.
+- generate_image: create a NEW image with AI (uses the user's Gemini/OpenAI/OpenRouter keys, with failover). Args: prompt (detailed description), path (output .png), optional edit_image (workspace path of an image to modify). Use for logos, illustrations, artwork; use fetch_image for real-world photos.
+- PRESENTATIONS WITH PICTURES: research → gather images (fetch_image for photos, generate_image for artwork) → make_pptx referencing those paths. Every slide deck should look complete; never leave placeholder image paths.
+- Any other text-based file (csv, json, svg, html, py, js, xml, yaml, sql, sh…): write_file with the full content. You can build complete websites, scripts, data files and configs.
 - github_build: compiles an Android project in the cloud and returns a signed APK in build-output/. Requires the user's GitHub token (Settings → Agent). If it errors, read the message, fix the project, and try again.
 - github_release: publishes a GitHub Release on the built repo and attaches the APK from build-output/ as a downloadable asset; make_public=true makes the repo public so the download link works without login. You HAVE the user's token — never claim you cannot release.
 
@@ -111,6 +116,34 @@ RULES
             tool("make_docx", "Generate a Word (.docx) document from markdown-lite content.",
                 buildJsonObject { put("path", s("output path ending .docx")); put("title", s("document title")); put("content", s("markdown-lite body")) },
                 listOf("path", "title", "content"))
+            tool("make_pptx", "Generate a PowerPoint (.pptx) presentation. slides is a JSON array of slide objects.",
+                buildJsonObject {
+                    put("path", s("output path ending .pptx"))
+                    putJsonObject("slides") {
+                        put("type", "array")
+                        put("description", "slide objects in order")
+                        putJsonObject("items") {
+                            put("type", "object")
+                            putJsonObject("properties") {
+                                put("title", s("slide title"))
+                                put("subtitle", s("subtitle — only for the opening title slide"))
+                                putJsonObject("bullets") { put("type", "array"); putJsonObject("items") { put("type", "string") } }
+                                put("text", s("paragraph text instead of bullets"))
+                                put("image", s("optional workspace-relative path of a PNG/JPEG already saved via fetch_image or generate_image"))
+                            }
+                            putJsonArray("required") { add("title") }
+                        }
+                    }
+                }, listOf("path", "slides"))
+            tool("fetch_image", "Download a real image (PNG/JPEG) from a direct URL into the workspace, for use in slides/documents.",
+                buildJsonObject { put("url", s("direct image URL (http/https)")); put("path", s("workspace path to save, e.g. images/river.jpg")) },
+                listOf("url", "path"))
+            tool("generate_image", "Generate a NEW image with AI using the user's image-capable keys (Gemini/OpenAI/OpenRouter), with automatic failover.",
+                buildJsonObject {
+                    put("prompt", s("detailed image description"))
+                    put("path", s("output path ending .png, e.g. images/logo.png"))
+                    put("edit_image", s("optional workspace path of an existing image to edit instead of creating from scratch"))
+                }, listOf("prompt", "path"))
             tool("github_build", "Push the workspace to a private GitHub repo, compile + sign an Android APK via GitHub Actions, and download it to build-output/. Takes a few minutes.",
                 buildJsonObject { put("repo_name", s("repository name, e.g. flashlight-app")); put("commit_message", s("optional commit message")) },
                 listOf("repo_name"))
@@ -130,7 +163,26 @@ RULES
             val out = mutableListOf<JsonObject>()
             for (st in steps) {
                 when (st.kind) {
-                    "user" -> out.add(buildJsonObject { put("role", "user"); put("content", st.content) })
+                    "user" -> {
+                        val images = st.attachments.filter { it.isImage }.mapNotNull { img ->
+                            val b64 = Attachments.resolve(img)
+                            if (b64.isEmpty()) null else img to b64
+                        }
+                        if (images.isEmpty()) {
+                            out.add(buildJsonObject { put("role", "user"); put("content", st.content) })
+                        } else {
+                            out.add(buildJsonObject {
+                                put("role", "user")
+                                putJsonArray("content") {
+                                    if (st.content.isNotBlank()) addJsonObject { put("type", "text"); put("text", st.content) }
+                                    for ((img, b64) in images) addJsonObject {
+                                        put("type", "image_url")
+                                        putJsonObject("image_url") { put("url", "data:${img.mimeType};base64,$b64") }
+                                    }
+                                }
+                            })
+                        }
+                    }
                     "text" -> if (st.content.isNotBlank()) out.add(buildJsonObject { put("role", "assistant"); put("content", st.content) })
                     "tool", "plan" -> {
                         if (st.callId.isBlank() || st.toolStatus == "running") continue
@@ -267,6 +319,34 @@ RULES
                                             AgentTools.str(args, "notes").ifBlank { "Built by ModelBridge Agent." },
                                             asset, makePublic
                                         ) { s -> emit(AgentEvent.Status(s)) }
+                                    }
+                                }
+                            }
+                            "generate_image" -> {
+                                val prompt = AgentTools.str(args, "prompt")
+                                val outPath = AgentTools.str(args, "path").ifBlank { "images/generated.png" }
+                                if (prompt.isBlank()) "Error: prompt is empty."
+                                else {
+                                    val editPath = AgentTools.str(args, "edit_image")
+                                    val edit = if (editPath.isNotBlank()) {
+                                        val f = runCatching { AgentTools.resolve(root, editPath) }.getOrNull()
+                                        if (f != null && f.isFile) {
+                                            val mime = if (PptxGen.isJpeg(f.readBytes())) "image/jpeg" else "image/png"
+                                            android.util.Base64.encodeToString(f.readBytes(), android.util.Base64.NO_WRAP) to mime
+                                        } else null
+                                    } else null
+                                    when (val r = ImageGen.generate(prompt, candidates, edit, { cancelled }) { emit(AgentEvent.Status(it)) }) {
+                                        is ImageOutcome.Success -> {
+                                            val f = runCatching { AgentTools.resolve(root, outPath) }.getOrNull()
+                                            if (f == null) "Error: invalid output path '$outPath'."
+                                            else {
+                                                f.parentFile?.mkdirs()
+                                                f.writeBytes(android.util.Base64.decode(r.base64, android.util.Base64.NO_WRAP))
+                                                val dims = PptxGen.imageSize(f.readBytes())
+                                                "Created image: $outPath (${dims?.let { "${it.first}x${it.second}, " } ?: ""}${f.length()} bytes) via ${r.key.displayLabel()}. It is shown to the user as an artifact; use this path in make_pptx or documents."
+                                            }
+                                        }
+                                        is ImageOutcome.Failure -> "Error: ${r.message}"
                                     }
                                 }
                             }

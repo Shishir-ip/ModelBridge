@@ -90,53 +90,6 @@ private fun relTime(t: Long): String {
     }
 }
 
-/** Attachment picked but not yet sent. */
-private data class PendingAtt(
-    val name: String,
-    val mimeType: String,
-    val isImage: Boolean,
-    val payload: String,          // base64 (image) or text (file)
-    val thumb: ImageBitmap? = null
-)
-
-private fun displayName(context: android.content.Context, uri: Uri): String {
-    var name = "file"
-    runCatching {
-        context.contentResolver.query(uri, null, null, null, null)?.use { c ->
-            val idx = c.getColumnIndex(OpenableColumns.DISPLAY_NAME)
-            if (idx >= 0 && c.moveToFirst()) name = c.getString(idx) ?: "file"
-        }
-    }
-    if (name == "file") name = uri.lastPathSegment?.substringAfterLast('/') ?: "file"
-    return name
-}
-
-private fun loadPendingAtt(context: android.content.Context, uri: Uri): PendingAtt? {
-    val mime = context.contentResolver.getType(uri) ?: ""
-    val name = displayName(context, uri)
-    return if (mime.startsWith("image/")) {
-        runCatching {
-            val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-            context.contentResolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it, null, bounds) }
-            var sample = 1
-            while (bounds.outWidth / sample > 1024 || bounds.outHeight / sample > 1024) sample *= 2
-            val bmp = context.contentResolver.openInputStream(uri)?.use {
-                BitmapFactory.decodeStream(it, null, BitmapFactory.Options().apply { inSampleSize = sample })
-            } ?: return null
-            val out = ByteArrayOutputStream()
-            bmp.compress(Bitmap.CompressFormat.JPEG, 80, out)
-            val thumb = Bitmap.createScaledBitmap(bmp, 96, 96, true).asImageBitmap()
-            PendingAtt(name, "image/jpeg", true, Base64.encodeToString(out.toByteArray(), Base64.NO_WRAP), thumb)
-        }.getOrNull()
-    } else {
-        runCatching {
-            val text = context.contentResolver.openInputStream(uri)?.bufferedReader()?.use { it.readText() } ?: return null
-            if (text.take(8000).contains('\u0000')) return null   // binary file
-            PendingAtt(name, mime.ifEmpty { "text/plain" }, false, text.take(200_000))
-        }.getOrNull()
-    }
-}
-
 @Composable
 fun ChatScreen(onOpenKeys: () -> Unit) {
     val state by Store.state.collectAsState()
@@ -443,8 +396,8 @@ private fun ConversationView(session: ChatSession, onBack: () -> Unit, onOpenKey
     var showDelete by remember { mutableStateOf(false) }
     var modeMenu by remember { mutableStateOf(false) }
     var overflow by remember { mutableStateOf(false) }
-    var attachMenu by remember { mutableStateOf(false) }
     var pendingAtt by remember(session.id) { mutableStateOf<List<PendingAtt>>(emptyList()) }
+    var imageMode by remember(session.id) { mutableStateOf(false) }
 
     // ---- voice ----
     var voiceMode by remember(session.id) { mutableIntStateOf(0) }   // 0 idle · 1 listening · 2 transcribing
@@ -551,10 +504,67 @@ private fun ConversationView(session: ChatSession, onBack: () -> Unit, onOpenKey
         }
     }
 
+    /** Image generation with failover; messages must already end with an empty assistant placeholder. */
+    fun runImage(prompt: String, edit: Pair<String, String>?) {
+        streaming = true; pending = true
+        saveSession()
+        render(force = true)
+        val candidates = if (session.mode == "key") state.keys.filter { it.id == session.keyId }
+        else BridgeEngine().resolveCandidates("auto")
+        scope.launch(Dispatchers.IO) {
+            val outcome = ImageGen.generate(prompt, candidates, edit) { s ->
+                scope.launch(Dispatchers.Main) { updateLast(s); render() }
+            }
+            scope.launch(Dispatchers.Main) {
+                when (outcome) {
+                    is ImageOutcome.Success -> {
+                        val path = Attachments.saveBase64(context, outcome.base64)
+                        val last = messages.lastOrNull()
+                        if (last != null && last.role == "assistant") {
+                            val att = ChatAttachment("generated-image", outcome.mimeType,
+                                if (path != null) "" else outcome.base64, true, path ?: "")
+                            messages = messages.dropLast(1) + last.copy(
+                                content = outcome.text.ifBlank { "Here's your image." },
+                                attachments = listOf(att),
+                                keyLabel = outcome.key.displayLabel(), provider = outcome.key.preset().displayName,
+                                model = ImageGen.modelFor(outcome.key), switches = outcome.switches,
+                                imagePrompt = prompt)
+                        }
+                        streaming = false; pending = false; activeKey = ""
+                        saveSession(); render(force = true, final = true)
+                    }
+                    is ImageOutcome.Failure ->
+                        if (outcome.message == "Stopped") finalize("", null, 0, error = false)
+                        else finalize(outcome.message, null, 0, error = true)
+                }
+            }
+        }
+    }
+
     fun send(overrideText: String? = null) {
         val text = (overrideText ?: input).trim()
         if ((text.isEmpty() && pendingAtt.isEmpty()) || streaming) return
         haptic(HapticFeedbackType.LongPress)
+        // route to image generation: explicit image mode, a pinned image model, or a clear image request in auto mode
+        val pinned = if (session.mode == "key") state.keys.find { it.id == session.keyId } else null
+        val useImage = text.isNotEmpty() && (imageMode ||
+            (pinned != null && ImageGen.isImageModel(pinned)) ||
+            (pinned == null && ImageGen.isImageRequest(text)))
+        if (useImage) {
+            val atts = mutableListOf<ChatAttachment>()
+            var edit: Pair<String, String>? = null
+            for (p in pendingAtt) if (p.isImage) {
+                val path = Attachments.saveBase64(context, p.payload)
+                atts.add(ChatAttachment(p.name, p.mimeType, if (path != null) "" else p.payload, true, path ?: ""))
+                if (edit == null) edit = p.payload to p.mimeType
+            }
+            val history = messages + ChatMessage(role = "user", content = text, attachments = atts)
+            if (title == "New chat") title = ChatEngine.titleFor(text)
+            messages = history + ChatMessage(role = "assistant")
+            input = ""; pendingAtt = emptyList(); imageMode = false
+            runImage(text, edit)
+            return
+        }
         var content = text
         val atts = mutableListOf<ChatAttachment>()
         for (p in pendingAtt) {
@@ -582,6 +592,11 @@ private fun ConversationView(session: ChatSession, onBack: () -> Unit, onOpenKey
         val last = messages.lastOrNull() ?: return
         if (last.role != "assistant") return
         haptic(HapticFeedbackType.LongPress)
+        if (last.imagePrompt.isNotEmpty()) {
+            messages = messages.dropLast(1) + ChatMessage(role = "assistant")
+            runImage(last.imagePrompt, null)
+            return
+        }
         val history = messages.dropLast(1)
         messages = history + ChatMessage(role = "assistant")
         startStream(history)
@@ -773,6 +788,10 @@ private fun ConversationView(session: ChatSession, onBack: () -> Unit, onOpenKey
                             fun runHtml(code: String) {
                                 mainHandler.post { htmlPreview = code }
                             }
+                            @JavascriptInterface
+                            fun regenerate() {
+                                mainHandler.post { regenerate() }
+                            }
                         }, "MB")
                         webViewClient = object : WebViewClient() {
                             override fun shouldInterceptRequest(view: WebView, request: WebResourceRequest): WebResourceResponse? =
@@ -820,173 +839,21 @@ private fun ConversationView(session: ChatSession, onBack: () -> Unit, onOpenKey
             }
         }
 
-        // ---- regenerate ----
-        AnimatedVisibility(visible = !streaming && messages.lastOrNull()?.role == "assistant") {
-            Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp), horizontalArrangement = Arrangement.Center) {
-                TextButton(onClick = { regenerate() }, contentPadding = PaddingValues(horizontal = 12.dp, vertical = 2.dp)) {
-                    Icon(Icons.Rounded.Refresh, null, Modifier.size(14.dp))
-                    Spacer(Modifier.width(6.dp))
-                    Text("Regenerate", fontSize = 12.sp)
-                }
-            }
-        }
-
-        // ---- input / voice panel ----
-        AnimatedContent(
-            targetState = voiceMode,
-            transitionSpec = { fadeIn(tween(160)).togetherWith(fadeOut(tween(120))) },
-            label = "inputVoice"
-        ) { vm ->
-            when (vm) {
-                1 -> {
-                    // listening: visualizer + stop + send (ChatGPT-style)
-                    Column(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp)) {
-                        if (voicePartial.isNotBlank()) {
-                            Text(voicePartial, fontSize = 13.sp, maxLines = 2, overflow = TextOverflow.Ellipsis,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                modifier = Modifier.fillMaxWidth().padding(horizontal = 6.dp, vertical = 2.dp))
-                        }
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            IconButton(onClick = { haptic(HapticFeedbackType.TextHandleMove); typer.cancel(); voiceMode = 0 }) {
-                                Icon(Icons.Rounded.Close, "Cancel", tint = MaterialTheme.colorScheme.onSurfaceVariant)
-                            }
-                            val barColor = MaterialTheme.colorScheme.onSurface
-                            Canvas(Modifier.weight(1f).height(40.dp).padding(horizontal = 6.dp)) {
-                                val n = rmsHistory.size
-                                val gap = 3.dp.toPx()
-                                val bw = (size.width - gap * (n - 1)) / n
-                                rmsHistory.forEachIndexed { i, v ->
-                                    val h = (3.dp.toPx() + v * (size.height - 4.dp.toPx())).coerceAtMost(size.height)
-                                    val x = i * (bw + gap)
-                                    drawRoundRect(barColor, Offset(x, (size.height - h) / 2), Size(bw, h),
-                                        CornerRadius(bw / 2, bw / 2))
-                                }
-                            }
-                            FilledIconButton(
-                                onClick = { haptic(HapticFeedbackType.LongPress); voiceMode = 2; typer.stop() },
-                                modifier = Modifier.size(44.dp), shape = CircleShape,
-                                colors = IconButtonDefaults.filledIconButtonColors(
-                                    containerColor = MaterialTheme.colorScheme.primary, contentColor = MaterialTheme.colorScheme.onPrimary)
-                            ) { Icon(Icons.Rounded.Stop, "Stop", Modifier.size(20.dp)) }
-                            Spacer(Modifier.width(8.dp))
-                            FilledIconButton(
-                                onClick = { haptic(HapticFeedbackType.LongPress); voiceSendAfter = true; voiceMode = 2; typer.stop() },
-                                modifier = Modifier.size(44.dp), shape = CircleShape,
-                                colors = IconButtonDefaults.filledIconButtonColors(containerColor = Accent.blue, contentColor = Color.White)
-                            ) { Icon(Icons.Rounded.ArrowUpward, "Send voice", Modifier.size(20.dp)) }
-                        }
-                    }
-                }
-                2 -> {
-                    Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 16.dp), verticalAlignment = Alignment.CenterVertically) {
-                        CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp)
-                        Spacer(Modifier.width(12.dp))
-                        Text("Transcribing…", fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.weight(1f))
-                        TextButton(onClick = { typer.cancel(); voiceMode = 0 }) { Text("Cancel", fontSize = 12.sp) }
-                    }
-                }
-                else -> {
-                    // ChatGPT-style composer: one rounded pill, attachments inside,
-                    // "+" bottom-left, mic + send bottom-right (mic never disappears).
-                    Surface(
-                        shape = RoundedCornerShape(26.dp),
-                        color = MaterialTheme.colorScheme.surfaceVariant,
-                        modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp)
-                    ) {
-                        Column(Modifier.padding(6.dp)) {
-                            if (pendingAtt.isNotEmpty()) {
-                                LazyRow(
-                                    Modifier.fillMaxWidth().padding(start = 8.dp, end = 8.dp, top = 6.dp, bottom = 2.dp),
-                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                                ) {
-                                    items(pendingAtt) { att ->
-                                        Box {
-                                            if (att.thumb != null) {
-                                                Image(att.thumb, att.name,
-                                                    Modifier.size(56.dp).background(MaterialTheme.colorScheme.surface, RoundedCornerShape(12.dp)),
-                                                    contentScale = androidx.compose.ui.layout.ContentScale.Crop)
-                                            } else {
-                                                Row(Modifier.background(MaterialTheme.colorScheme.surface, RoundedCornerShape(12.dp))
-                                                    .padding(horizontal = 12.dp, vertical = 10.dp).widthIn(max = 160.dp),
-                                                    verticalAlignment = Alignment.CenterVertically) {
-                                                    Icon(Icons.Rounded.Description, null, Modifier.size(16.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
-                                                    Spacer(Modifier.width(6.dp))
-                                                    Text(att.name, fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                                }
-                                            }
-                                            Box(
-                                                Modifier.align(Alignment.TopEnd).offset(x = 4.dp, y = (-4).dp)
-                                                    .size(18.dp).background(MaterialTheme.colorScheme.error, CircleShape)
-                                                    .clickable { pendingAtt = pendingAtt - att },
-                                                contentAlignment = Alignment.Center
-                                            ) {
-                                                Icon(Icons.Rounded.Close, "Remove", Modifier.size(11.dp), tint = MaterialTheme.colorScheme.onError)
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-                            BasicTextField(
-                                value = input, onValueChange = { input = it },
-                                maxLines = 5,
-                                textStyle = MaterialTheme.typography.bodyLarge.copy(color = MaterialTheme.colorScheme.onSurface),
-                                cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
-                                modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp),
-                                decorationBox = { inner ->
-                                    Box {
-                                        if (input.isEmpty()) {
-                                            Text("Ask anything", fontSize = 15.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                                        }
-                                        inner()
-                                    }
-                                }
-                            )
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                Box {
-                                    IconButton(
-                                        onClick = { haptic(HapticFeedbackType.TextHandleMove); attachMenu = true },
-                                        enabled = !streaming,
-                                        modifier = Modifier.size(40.dp)
-                                    ) { Icon(Icons.Rounded.Add, "Attach", Modifier.size(24.dp), tint = MaterialTheme.colorScheme.onSurface) }
-                                    DropdownMenu(expanded = attachMenu, onDismissRequest = { attachMenu = false }) {
-                                        DropdownMenuItem(text = { Text("Photo / image", fontSize = 13.sp) },
-                                            leadingIcon = { Icon(Icons.Rounded.Image, null, Modifier.size(16.dp)) },
-                                            onClick = {
-                                                attachMenu = false
-                                                pickImage.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
-                                            })
-                                        DropdownMenuItem(text = { Text("File (text, code, md, csv…)", fontSize = 13.sp) },
-                                            leadingIcon = { Icon(Icons.Rounded.Description, null, Modifier.size(16.dp)) },
-                                            onClick = { attachMenu = false; pickFile.launch(arrayOf("*/*")) })
-                                    }
-                                }
-                                Spacer(Modifier.weight(1f))
-                                if (!streaming) {
-                                    IconButton(onClick = { onMicTap() }, modifier = Modifier.size(40.dp)) {
-                                        Icon(Icons.Rounded.Mic, "Voice typing", Modifier.size(22.dp), tint = MaterialTheme.colorScheme.onSurface)
-                                    }
-                                    Spacer(Modifier.width(4.dp))
-                                }
-                                if (streaming || input.isNotBlank() || pendingAtt.isNotEmpty()) {
-                                    FilledIconButton(
-                                        onClick = { if (streaming) { haptic(HapticFeedbackType.LongPress); engine?.cancel() } else send() },
-                                        enabled = streaming || input.isNotBlank() || pendingAtt.isNotEmpty(),
-                                        modifier = Modifier.size(40.dp), shape = CircleShape,
-                                        colors = IconButtonDefaults.filledIconButtonColors(
-                                            containerColor = MaterialTheme.colorScheme.primary,
-                                            contentColor = MaterialTheme.colorScheme.onPrimary)
-                                    ) {
-                                        Icon(if (streaming) Icons.Rounded.Stop else Icons.Rounded.ArrowUpward,
-                                            if (streaming) "Stop" else "Send", Modifier.size(20.dp))
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-        }
+        // ---- input / voice panel (shared with Agent; regenerate lives under replies) ----
+        MbInputArea(
+            input = input, onInput = { input = it },
+            pendingAtt = pendingAtt, onRemoveAtt = { pendingAtt = pendingAtt - it },
+            onPickImage = { pickImage.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) },
+            onPickFile = { pickFile.launch(arrayOf("*/*")) },
+            busy = streaming, onSend = { send() }, onStop = { engine?.cancel() }, onMic = { onMicTap() },
+            placeholder = "Ask anything",
+            voiceMode = voiceMode, voicePartial = voicePartial, rmsHistory = rmsHistory,
+            onVoiceCancel = { typer.cancel(); voiceMode = 0 },
+            onVoiceStop = { voiceMode = 2; typer.stop() },
+            onVoiceSend = { voiceSendAfter = true; voiceMode = 2; typer.stop() },
+            onTranscribeCancel = { typer.cancel(); voiceMode = 0 },
+            imageMode = imageMode, onImageMode = { imageMode = it }, showImageOption = true
+        )
     }
 
     // ---- dialogs ----

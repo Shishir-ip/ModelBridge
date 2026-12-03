@@ -3,9 +3,14 @@ package com.shishir.modelbridge.core
 import android.graphics.Paint
 import android.graphics.Typeface
 import android.graphics.pdf.PdfDocument
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.jsonPrimitive
+import okhttp3.OkHttpClient
+import okhttp3.Request
 import java.io.File
+import java.util.concurrent.TimeUnit
 
 /**
  * Local tools the agent can call: sandboxed file operations inside the session
@@ -200,6 +205,71 @@ object AgentTools {
         return "Created Word document: $path (${f.length()} bytes). It is saved in the workspace and shown to the user as an artifact."
     }
 
+    // ---------------- PPTX ----------------
+
+    private val toolsJson = Json { ignoreUnknownKeys = true }
+
+    /**
+     * Build a real .pptx from a JSON slides array:
+     * [{title, subtitle?, bullets?: [..], text?, image?: "workspace/relative/path"}]
+     * Images must already exist in the workspace (fetch_image / generate_image).
+     */
+    fun makePptx(root: File, path: String, slidesJson: String): String {
+        val arr = runCatching { toolsJson.parseToJsonElement(slidesJson) as? JsonArray }.getOrNull()
+            ?: return "Error: slides must be a JSON array of slide objects."
+        if (arr.isEmpty()) return "Error: slides array is empty."
+        val skipped = mutableListOf<String>()
+        val slides = arr.mapIndexed { i, el ->
+            val o = el as? JsonObject ?: return "Error: slide ${i + 1} is not an object."
+            val bullets = (o["bullets"] as? JsonArray)?.map { it.jsonPrimitive.content } ?: emptyList()
+            var img: ByteArray? = null
+            val imgPath = str(o, "image")
+            if (imgPath.isNotBlank()) {
+                val f = runCatching { resolve(root, imgPath) }.getOrNull()
+                if (f != null && f.isFile) {
+                    val bytes = f.readBytes()
+                    if (PptxGen.imageSize(bytes) != null) img = bytes
+                    else skipped.add(imgPath)
+                } else skipped.add(imgPath)
+            }
+            PptxGen.Slide(
+                title = str(o, "title"),
+                subtitle = str(o, "subtitle"),
+                bullets = bullets,
+                text = str(o, "text"),
+                image = img,
+                imageIsJpeg = img?.let { PptxGen.isJpeg(it) } ?: false
+            )
+        }
+        val f = resolve(root, path)
+        f.parentFile?.mkdirs()
+        f.writeBytes(PptxGen.build(slides))
+        val note = if (skipped.isNotEmpty()) " Warning: image(s) not found or invalid, skipped: ${skipped.joinToString(", ")}." else ""
+        return "Created PowerPoint: $path (${slides.size} slides, ${f.length()} bytes). It is saved in the workspace and shown to the user as an artifact.$note"
+    }
+
+    // ---------------- image download ----------------
+
+    private val httpClient = OkHttpClient.Builder()
+        .connectTimeout(20, TimeUnit.SECONDS).readTimeout(60, TimeUnit.SECONDS).build()
+
+    /** Download a binary image from the web into the workspace (for slides/documents). */
+    fun fetchImage(root: File, url: String, path: String): String {
+        require(url.startsWith("http://") || url.startsWith("https://")) { "url must be http(s)" }
+        val resp = httpClient.newCall(Request.Builder().url(url)
+            .header("User-Agent", "Mozilla/5.0 (Linux; Android 14) ModelBridge/1.5").build()).execute()
+        if (!resp.isSuccessful) { resp.close(); return "Error: HTTP ${resp.code} downloading $url" }
+        val bytes = resp.body?.bytes()
+        resp.close()
+        if (bytes == null || bytes.isEmpty()) return "Error: empty download from $url"
+        if (bytes.size > 15_000_000) return "Error: image too large (>15 MB)"
+        val dims = PptxGen.imageSize(bytes) ?: return "Error: URL did not return a PNG/JPEG image (got ${bytes.size} bytes). Try a direct image URL ending .png/.jpg."
+        val f = resolve(root, path)
+        f.parentFile?.mkdirs()
+        f.writeBytes(bytes)
+        return "Saved image: $path (${dims.first}x${dims.second}, ${bytes.size} bytes). Use this path in make_pptx or other documents."
+    }
+
     // ---------------- dispatch ----------------
 
     fun str(o: JsonObject, k: String): String = o[k]?.jsonPrimitive?.content ?: ""
@@ -215,6 +285,8 @@ object AgentTools {
             "delete_file" -> deleteFile(root, str(args, "path"))
             "make_pdf" -> makePdf(root, str(args, "path"), str(args, "title"), str(args, "content"))
             "make_docx" -> makeDocx(root, str(args, "path"), str(args, "title"), str(args, "content"))
+            "make_pptx" -> makePptx(root, str(args, "path"), args["slides"]?.toString() ?: "[]")
+            "fetch_image" -> fetchImage(root, str(args, "url"), str(args, "path"))
             "web_search" -> {
                 val q = str(args, "query")
                 if (q.isBlank()) "Error: query is empty." else WebTools.formatResults(WebTools.search(q))

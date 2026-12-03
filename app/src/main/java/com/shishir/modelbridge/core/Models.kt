@@ -160,7 +160,8 @@ data class ChatMessage(
     val model: String = "",
     val switches: Int = 0,
     val error: Boolean = false,
-    val attachments: List<ChatAttachment> = emptyList()
+    val attachments: List<ChatAttachment> = emptyList(),
+    val imagePrompt: String = ""            // set when this reply is a generated image (regenerate support)
 )
 
 @Serializable
@@ -200,6 +201,7 @@ data class AgentStep(
     val keyLabel: String = "",
     val model: String = "",
     val switches: Int = 0,
+    val attachments: List<ChatAttachment> = emptyList(),  // user-step images/files
     val time: Long = System.currentTimeMillis()
 )
 

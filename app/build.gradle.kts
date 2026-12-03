@@ -21,8 +21,8 @@ android {
         applicationId = "com.shishir.modelbridge"
         minSdk = 26
         targetSdk = 35
-        versionCode = 8
-        versionName = "1.4.3"
+        versionCode = 9
+        versionName = "1.5.0"
         vectorDrawables.useSupportLibrary = true
     }
 

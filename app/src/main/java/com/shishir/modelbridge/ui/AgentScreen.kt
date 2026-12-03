@@ -1,9 +1,11 @@
 package com.shishir.modelbridge.ui
 
 import android.content.Intent
+import android.graphics.BitmapFactory
 import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
+import android.util.Base64
 import android.webkit.WebResourceRequest
 import android.webkit.WebResourceResponse
 import android.webkit.WebSettings
@@ -11,8 +13,10 @@ import android.webkit.WebView
 import android.webkit.WebViewClient
 import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.rememberScrollState
@@ -20,9 +24,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.*
@@ -31,8 +33,9 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
-import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.AnnotatedString
@@ -48,11 +51,15 @@ import androidx.core.content.FileProvider
 import androidx.webkit.WebViewAssetLoader
 import com.shishir.modelbridge.core.*
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import kotlinx.serialization.builtins.ListSerializer
 import kotlinx.serialization.json.Json
 import org.json.JSONObject
 import java.io.File
+import java.util.zip.ZipEntry
+import java.util.zip.ZipOutputStream
 
 private val agentJson = Json { encodeDefaults = true }
 private val mainHandler = Handler(Looper.getMainLooper())
@@ -70,11 +77,13 @@ private fun relTime(t: Long): String {
 private fun mimeFor(name: String): String = when (name.substringAfterLast('.').lowercase()) {
     "pdf" -> "application/pdf"
     "docx" -> "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
-    "txt", "md", "kt", "java", "py", "js", "json", "xml", "csv", "yml", "yaml", "css" -> "text/plain"
+    "pptx" -> "application/vnd.openxmlformats-officedocument.presentationml.presentation"
+    "txt", "md", "kt", "java", "py", "js", "json", "xml", "csv", "yml", "yaml", "css", "svg", "ts", "sql", "sh" -> "text/plain"
     "html", "htm" -> "text/html"
     "apk" -> "application/vnd.android.package-archive"
     "png" -> "image/png"
     "jpg", "jpeg" -> "image/jpeg"
+    "webp" -> "image/webp"
     "zip" -> "application/zip"
     else -> "*/*"
 }
@@ -124,7 +133,7 @@ private fun AgentListView(onOpen: (String) -> Unit, onOpenKeys: () -> Unit) {
         Column(Modifier.fillMaxSize().padding(horizontal = 16.dp)) {
             Spacer(Modifier.height(12.dp))
             Text("Agent", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
-            Text("Autonomous tasks — files, documents, web research, APK builds",
+            Text("Autonomous tasks — files, documents, slides, images, web research, APK builds",
                 fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
             Spacer(Modifier.height(12.dp))
             if (state.agentSessions.isEmpty()) {
@@ -132,8 +141,8 @@ private fun AgentListView(onOpen: (String) -> Unit, onOpenKeys: () -> Unit) {
                     "Describe what you want — the agent plans, writes files, researches the web and builds it, rotating keys automatically.")
                 listOf(
                     "Make a paper on Bangladesh rivers in PDF",
-                    "Build a flashlight Android app and give me the APK",
-                    "Create a personal portfolio website"
+                    "Make a 10-slide presentation on Bangladesh rivers with photos",
+                    "Build a flashlight Android app and give me the APK"
                 ).forEach { s ->
                     OutlinedButton(
                         onClick = {
@@ -243,14 +252,24 @@ private fun AgentSessionView(session: AgentSession, onBack: () -> Unit, onOpenKe
     var viewFile by remember { mutableStateOf<File?>(null) }
     var htmlPreview by remember { mutableStateOf<String?>(null) }
     var exportFile by remember { mutableStateOf<File?>(null) }
+    var pendingAtt by remember(session.id) { mutableStateOf<List<PendingAtt>>(emptyList()) }
+
+    // ---- voice (same engine + flow as Chat) ----
+    var voiceMode by remember(session.id) { mutableIntStateOf(0) }   // 0 idle · 1 listening · 2 transcribing
+    var voicePartial by remember(session.id) { mutableStateOf("") }
+    var voiceSendAfter by remember(session.id) { mutableStateOf(false) }
+    var rmsHistory by remember(session.id) { mutableStateOf(List(30) { 0f }) }
+    val typer = remember { VoiceTyper(context) }
 
     val webViewRef = remember { mutableStateOf<WebView?>(null) }
     var webReady by remember { mutableStateOf(false) }
     val lastRender = remember { mutableLongStateOf(0L) }
     val lastSave = remember { mutableLongStateOf(0L) }
+    val attCache = remember(session.id) { HashMap<String, String>() }
     val assetLoader = remember {
         WebViewAssetLoader.Builder()
             .addPathHandler("/assets/", WebViewAssetLoader.AssetsPathHandler(context))
+            .addPathHandler("/workspaces/", WebViewAssetLoader.InternalStoragePathHandler(context, File(context.filesDir, "agent_workspaces")))
             .build()
     }
 
@@ -259,8 +278,16 @@ private fun AgentSessionView(session: AgentSession, onBack: () -> Unit, onOpenKe
         val now = SystemClock.elapsedRealtime()
         if (!force && now - lastRender.longValue < 200) return
         lastRender.longValue = now
-        val json = agentJson.encodeToString(ListSerializer(AgentStep.serializer()), steps)
-        val opts = "{\"dark\":$dark,\"running\":$running,\"pending\":$running,\"force\":$force}"
+        // resolve image attachments for display (cached per file path)
+        val display = steps.map { st ->
+            if (st.attachments.none { it.isImage && it.filePath.isNotEmpty() }) st
+            else st.copy(attachments = st.attachments.map { a ->
+                if (a.isImage && a.filePath.isNotEmpty()) a.copy(data = attCache.getOrPut(a.filePath) { Attachments.resolve(a) })
+                else a
+            })
+        }
+        val json = agentJson.encodeToString(ListSerializer(AgentStep.serializer()), display)
+        val opts = "{\"dark\":$dark,\"running\":$running,\"pending\":$running,\"force\":$force,\"workspace\":\"${session.id}\"}"
         wv.evaluateJavascript("renderAgent(${JSONObject.quote(json)}, $opts)", null)
     }
 
@@ -304,17 +331,8 @@ private fun AgentSessionView(session: AgentSession, onBack: () -> Unit, onOpenKe
         exportFile = null
     }
 
-    fun send() {
-        val text = input.trim()
-        if (text.isEmpty() || running) return
-        haptic(HapticFeedbackType.LongPress)
-        if (state.keys.none { it.enabled && it.apiKey.isNotBlank() }) {
-            Toast.makeText(context, "Add an API key first", Toast.LENGTH_SHORT).show(); onOpenKeys(); return
-        }
-        val userStep = AgentStep(kind = "user", content = text)
-        steps = steps + userStep
-        if (title == "New task") title = AgentEngine.titleFor(text)
-        input = ""
+    /** Run the agent for a user step already appended to [steps]. */
+    fun runUser() {
         running = true
         save()
         render(force = true)
@@ -359,6 +377,129 @@ private fun AgentSessionView(session: AgentSession, onBack: () -> Unit, onOpenKe
                 }
             }
         }
+    }
+
+    fun send(overrideText: String? = null) {
+        val text = (overrideText ?: input).trim()
+        if ((text.isEmpty() && pendingAtt.isEmpty()) || running) return
+        haptic(HapticFeedbackType.LongPress)
+        if (state.keys.none { it.enabled && it.apiKey.isNotBlank() }) {
+            Toast.makeText(context, "Add an API key first", Toast.LENGTH_SHORT).show(); onOpenKeys(); return
+        }
+        // attachments: images go into the workspace AND the vision message; text files are
+        // copied into the workspace so the agent can read/edit them with its tools.
+        val atts = mutableListOf<ChatAttachment>()
+        var content = text
+        if (pendingAtt.isNotEmpty()) {
+            val attDir = File(root, "attachments").apply { mkdirs() }
+            for (p in pendingAtt) {
+                val safe = p.name.replace(Regex("[^\\w.\\-]"), "_")
+                val out = File(attDir, "${System.currentTimeMillis()}-$safe")
+                if (p.isImage) {
+                    runCatching { out.writeBytes(Base64.decode(p.payload, Base64.NO_WRAP)) }
+                    atts.add(ChatAttachment(p.name, p.mimeType, "", true, out.absolutePath))
+                } else {
+                    runCatching { out.writeText(p.payload) }
+                    content += "\n\n[Attached file saved to attachments/${out.name} — read it with read_file]"
+                }
+            }
+        }
+        val userStep = AgentStep(kind = "user", content = content, attachments = atts)
+        steps = steps + userStep
+        if (title == "New task") title = AgentEngine.titleFor(text.ifEmpty { pendingAtt.first().name })
+        input = ""
+        pendingAtt = emptyList()
+        runUser()
+    }
+
+    /** Redo the last task: drop everything from the last user step and run it again. */
+    fun regenerateAgent() {
+        if (running) return
+        val idx = steps.indexOfLast { it.kind == "user" }
+        if (idx < 0) return
+        haptic(HapticFeedbackType.LongPress)
+        val user = steps[idx]
+        steps = steps.take(idx) + user
+        runUser()
+    }
+
+    // ---- voice control ----
+    fun startVoice(sendAfter: Boolean) {
+        voiceSendAfter = sendAfter
+        voicePartial = ""
+        rmsHistory = List(30) { 0f }
+        voiceMode = 1
+        val ok = typer.start(
+            onRms = { v -> rmsHistory = rmsHistory.drop(1) + v },
+            onPartial = { voicePartial = it },
+            onFinal = { text ->
+                voiceMode = 0
+                if (text.isNotBlank()) {
+                    if (voiceSendAfter) send(text)
+                    else input = if (input.isBlank()) text else "$input $text"
+                } else if (voiceSendAfter) {
+                    Toast.makeText(context, "Nothing transcribed", Toast.LENGTH_SHORT).show()
+                }
+            },
+            onError = { msg ->
+                voiceMode = 0
+                Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
+            }
+        )
+        if (!ok) voiceMode = 0
+    }
+
+    val micPermission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+        if (granted) startVoice(false)
+        else Toast.makeText(context, "Microphone permission is needed for voice typing", Toast.LENGTH_LONG).show()
+    }
+
+    fun onMicTap() {
+        haptic(HapticFeedbackType.LongPress)
+        if (!typer.available()) {
+            Toast.makeText(context, "Voice typing is not available — check Settings → Voice typing", Toast.LENGTH_LONG).show()
+            return
+        }
+        if (androidx.core.content.ContextCompat.checkSelfPermission(context, android.Manifest.permission.RECORD_AUDIO)
+            == android.content.pm.PackageManager.PERMISSION_GRANTED) startVoice(false)
+        else micPermission.launch(android.Manifest.permission.RECORD_AUDIO)
+    }
+
+    // smooth decay of the visualizer bars between real amplitude samples
+    LaunchedEffect(voiceMode) {
+        while (voiceMode == 1) {
+            delay(70)
+            rmsHistory = rmsHistory.map { it * 0.88f }
+        }
+    }
+
+    // ---- attachment pickers ----
+    fun addAttachment(uri: android.net.Uri?) {
+        if (uri == null) return
+        scope.launch(Dispatchers.IO) {
+            val att = loadPendingAtt(context, uri)
+            withContext(Dispatchers.Main) {
+                if (att == null) Toast.makeText(context, "Unsupported file — use images or text-based files", Toast.LENGTH_SHORT).show()
+                else if (pendingAtt.size >= 4) Toast.makeText(context, "Maximum 4 attachments per message", Toast.LENGTH_SHORT).show()
+                else pendingAtt = pendingAtt + att
+            }
+        }
+    }
+
+    val pickImage = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { addAttachment(it) }
+    val pickFile = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { addAttachment(it) }
+
+    DisposableEffect(session.id) {
+        onDispose {
+            engine?.cancel()
+            typer.cancel()
+            webViewRef.value?.destroy()
+        }
+    }
+
+    LaunchedEffect(dark) {
+        webViewRef.value?.setBackgroundColor(if (dark) 0xFF09090B.toInt() else 0xFFFAFAFA.toInt())
+        render(force = true)
     }
 
     Column(Modifier.fillMaxSize().imePadding()) {
@@ -462,6 +603,8 @@ private fun AgentSessionView(session: AgentSession, onBack: () -> Unit, onOpenKe
                             fun openArtifact(path: String) { mainHandler.post { openArtifact(path) } }
                             @android.webkit.JavascriptInterface
                             fun installApk(path: String) { mainHandler.post { openArtifact(path) } }
+                            @android.webkit.JavascriptInterface
+                            fun regenerateAgent() { mainHandler.post { regenerateAgent() } }
                         }, "MB")
                         webViewClient = object : WebViewClient() {
                             override fun shouldInterceptRequest(view: WebView, request: WebResourceRequest): WebResourceResponse? =
@@ -490,11 +633,11 @@ private fun AgentSessionView(session: AgentSession, onBack: () -> Unit, onOpenKe
                     Spacer(Modifier.height(14.dp))
                     Text("What should I build?", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
                     Spacer(Modifier.height(6.dp))
-                    Text("I plan, write files, research the web, generate PDF/DOCX and build APKs — switching keys automatically when limits hit.",
+                    Text("I plan, write files, research the web, generate PDF/DOCX/PPTX and images, and build APKs — switching keys automatically when limits hit.",
                         fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant,
                         textAlign = androidx.compose.ui.text.style.TextAlign.Center)
                     Spacer(Modifier.height(18.dp))
-                    listOf("Make a paper on Bangladesh rivers in PDF", "Build a flashlight Android app", "Create a portfolio website").forEach { s ->
+                    listOf("Make a paper on Bangladesh rivers in PDF", "Make a slide deck with photos", "Build a flashlight Android app").forEach { s ->
                         OutlinedButton(
                             onClick = { haptic(HapticFeedbackType.TextHandleMove); input = s },
                             shape = RoundedCornerShape(12.dp),
@@ -505,40 +648,20 @@ private fun AgentSessionView(session: AgentSession, onBack: () -> Unit, onOpenKe
             }
         }
 
-        // ---- composer ----
-        Surface(
-            shape = RoundedCornerShape(26.dp),
-            color = MaterialTheme.colorScheme.surfaceVariant,
-            modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp)
-        ) {
-            Row(Modifier.padding(horizontal = 14.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
-                BasicTextField(
-                    value = input, onValueChange = { input = it },
-                    maxLines = 5,
-                    textStyle = MaterialTheme.typography.bodyLarge.copy(color = MaterialTheme.colorScheme.onSurface),
-                    cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
-                    modifier = Modifier.weight(1f),
-                    decorationBox = { inner ->
-                        Box {
-                            if (input.isEmpty()) Text("Describe a task…", fontSize = 15.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                            inner()
-                        }
-                    }
-                )
-                Spacer(Modifier.width(8.dp))
-                if (running || input.isNotBlank()) {
-                    FilledIconButton(
-                        onClick = { if (running) { haptic(HapticFeedbackType.LongPress); engine?.cancel() } else send() },
-                        modifier = Modifier.size(40.dp), shape = CircleShape,
-                        colors = IconButtonDefaults.filledIconButtonColors(
-                            containerColor = MaterialTheme.colorScheme.primary, contentColor = MaterialTheme.colorScheme.onPrimary)
-                    ) {
-                        Icon(if (running) Icons.Rounded.Stop else Icons.Rounded.ArrowUpward,
-                            if (running) "Stop" else "Send", Modifier.size(20.dp))
-                    }
-                }
-            }
-        }
+        // ---- composer (identical to Chat: + attachments, mic, visualizer) ----
+        MbInputArea(
+            input = input, onInput = { input = it },
+            pendingAtt = pendingAtt, onRemoveAtt = { pendingAtt = pendingAtt - it },
+            onPickImage = { pickImage.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) },
+            onPickFile = { pickFile.launch(arrayOf("*/*")) },
+            busy = running, onSend = { send() }, onStop = { engine?.cancel() }, onMic = { onMicTap() },
+            placeholder = "Describe a task…",
+            voiceMode = voiceMode, voicePartial = voicePartial, rmsHistory = rmsHistory,
+            onVoiceCancel = { typer.cancel(); voiceMode = 0 },
+            onVoiceStop = { voiceMode = 2; typer.stop() },
+            onVoiceSend = { voiceSendAfter = true; voiceMode = 2; typer.stop() },
+            onTranscribeCancel = { typer.cancel(); voiceMode = 0 }
+        )
     }
 
     // ---- workspace files sheet ----
@@ -548,8 +671,37 @@ private fun AgentSessionView(session: AgentSession, onBack: () -> Unit, onOpenKe
         }
         ModalBottomSheet(onDismissRequest = { showFiles = false }, containerColor = MaterialTheme.colorScheme.surface) {
             Column(Modifier.padding(horizontal = 20.dp).padding(bottom = 24.dp)) {
-                Text("Workspace files", fontWeight = FontWeight.SemiBold, fontSize = 16.sp)
-                Text("${files.size} file(s) · saved on this phone", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f)) {
+                        Text("Workspace files", fontWeight = FontWeight.SemiBold, fontSize = 16.sp)
+                        Text("${files.size} file(s) · saved on this phone", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                    if (files.isNotEmpty()) {
+                        OutlinedButton(onClick = {
+                            scope.launch(Dispatchers.IO) {
+                                val zip = runCatching {
+                                    val out = File(context.cacheDir, "workspace-${session.id.take(8)}.zip")
+                                    ZipOutputStream(out.outputStream()).use { z ->
+                                        root.walkTopDown().filter { it.isFile }.forEach { f ->
+                                            z.putNextEntry(ZipEntry(f.relativeTo(root).path.replace('\\', '/')))
+                                            f.inputStream().use { it.copyTo(z) }
+                                            z.closeEntry()
+                                        }
+                                    }
+                                    out
+                                }.getOrNull()
+                                withContext(Dispatchers.Main) {
+                                    if (zip == null) Toast.makeText(context, "ZIP export failed", Toast.LENGTH_SHORT).show()
+                                    else { exportFile = zip; exportLauncher.launch("workspace.zip") }
+                                }
+                            }
+                        }, contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp)) {
+                            Icon(Icons.Rounded.FolderZip, null, Modifier.size(15.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text("Export ZIP", fontSize = 12.sp)
+                        }
+                    }
+                }
                 Spacer(Modifier.height(10.dp))
                 if (files.isEmpty()) {
                     Text("No files yet — give the agent a task.", fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -575,16 +727,27 @@ private fun AgentSessionView(session: AgentSession, onBack: () -> Unit, onOpenKe
         }
     }
 
-    // ---- file viewer ----
+    // ---- file viewer (buttons always fully on-screen) ----
     viewFile?.let { f ->
+        val ext = f.extension.lowercase()
         val isText = remember(f) {
-            val ext = f.extension.lowercase()
-            ext in setOf("txt", "md", "kt", "java", "py", "js", "json", "xml", "csv", "yml", "yaml", "html", "css", "gradle", "kts", "pro", "properties")
+            ext in setOf("txt", "md", "kt", "java", "py", "js", "json", "xml", "csv", "yml", "yaml", "html", "css", "gradle", "kts", "pro", "properties", "svg", "ts", "sql", "sh", "toml", "ini", "log")
         }
+        val isImage = remember(f) { ext in setOf("png", "jpg", "jpeg", "webp") }
         val content = remember(f) { if (isText) runCatching { f.readText().take(100_000) }.getOrDefault("") else "" }
-        Dialog(onDismissRequest = { viewFile = null }, properties = DialogProperties(usePlatformDefaultWidth = false)) {
-            Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
-                Column {
+        val bitmap = remember(f) {
+            if (isImage) runCatching {
+                val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+                BitmapFactory.decodeFile(f.absolutePath, bounds)
+                var sample = 1
+                while (bounds.outWidth / sample > 1600 || bounds.outHeight / sample > 1600) sample *= 2
+                BitmapFactory.decodeFile(f.absolutePath, BitmapFactory.Options().apply { inSampleSize = sample })?.asImageBitmap()
+            }.getOrNull() else null
+        }
+        Dialog(onDismissRequest = { viewFile = null },
+            properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)) {
+            Surface(Modifier.fillMaxSize().systemBarsPadding(), color = MaterialTheme.colorScheme.background) {
+                Column(Modifier.fillMaxSize()) {
                     Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
                         Icon(Icons.Rounded.Description, null, Modifier.size(18.dp).padding(start = 8.dp))
                         Spacer(Modifier.width(8.dp))
@@ -593,15 +756,18 @@ private fun AgentSessionView(session: AgentSession, onBack: () -> Unit, onOpenKe
                         IconButton(onClick = { viewFile = null }) { Icon(Icons.Rounded.Close, "Close") }
                     }
                     HorizontalDivider()
-                    if (isText) {
-                        Box(Modifier.weight(1f).fillMaxWidth().background(MaterialTheme.colorScheme.surface)) {
+                    when {
+                        isText -> Box(Modifier.weight(1f).fillMaxWidth().background(MaterialTheme.colorScheme.surface)) {
                             androidx.compose.foundation.text.selection.SelectionContainer {
                                 Text(content, fontFamily = FontFamily.Monospace, fontSize = 12.sp,
                                     modifier = Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(12.dp))
                             }
                         }
-                    } else {
-                        Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
+                        bitmap != null -> Box(Modifier.weight(1f).fillMaxWidth().background(MaterialTheme.colorScheme.surface),
+                            contentAlignment = Alignment.Center) {
+                            Image(bitmap, f.name, Modifier.fillMaxSize().padding(12.dp), contentScale = ContentScale.Fit)
+                        }
+                        else -> Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
                             Column(horizontalAlignment = Alignment.CenterHorizontally) {
                                 Icon(Icons.Rounded.InsertDriveFile, null, Modifier.size(40.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
                                 Spacer(Modifier.height(8.dp))
@@ -609,16 +775,22 @@ private fun AgentSessionView(session: AgentSession, onBack: () -> Unit, onOpenKe
                             }
                         }
                     }
-                    Row(Modifier.fillMaxWidth().padding(12.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    HorizontalDivider()
+                    Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 10.dp),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         if (isText) {
                             OutlinedButton(onClick = { clip.setText(AnnotatedString(content)); Toast.makeText(context, "Copied", Toast.LENGTH_SHORT).show() },
-                                Modifier.weight(1f)) { Text("Copy", fontSize = 13.sp) }
+                                Modifier.weight(1f), contentPadding = PaddingValues(horizontal = 8.dp, vertical = 8.dp)) {
+                                Text("Copy", fontSize = 12.sp, maxLines = 1)
+                            }
                         }
-                        OutlinedButton(onClick = { openArtifact(f.relativeTo(root).path.replace('\\', '/')) }, Modifier.weight(1f)) {
-                            Text(if (f.name.endsWith(".apk")) "Install" else "Open", fontSize = 13.sp)
+                        OutlinedButton(onClick = { openArtifact(f.relativeTo(root).path.replace('\\', '/')) },
+                            Modifier.weight(1f), contentPadding = PaddingValues(horizontal = 8.dp, vertical = 8.dp)) {
+                            Text(if (f.name.endsWith(".apk")) "Install" else "Open", fontSize = 12.sp, maxLines = 1)
                         }
-                        OutlinedButton(onClick = { exportFile = f; exportLauncher.launch(f.name) }, Modifier.weight(1f)) {
-                            Text("Save to phone", fontSize = 13.sp)
+                        OutlinedButton(onClick = { exportFile = f; exportLauncher.launch(f.name) },
+                            Modifier.weight(1f), contentPadding = PaddingValues(horizontal = 8.dp, vertical = 8.dp)) {
+                            Text("Save to phone", fontSize = 12.sp, maxLines = 1)
                         }
                     }
                 }
@@ -657,9 +829,10 @@ private fun AgentSessionView(session: AgentSession, onBack: () -> Unit, onOpenKe
     }
 
     htmlPreview?.let { code ->
-        Dialog(onDismissRequest = { htmlPreview = null }, properties = DialogProperties(usePlatformDefaultWidth = false)) {
-            Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
-                Column {
+        Dialog(onDismissRequest = { htmlPreview = null },
+            properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)) {
+            Surface(Modifier.fillMaxSize().systemBarsPadding(), color = MaterialTheme.colorScheme.background) {
+                Column(Modifier.fillMaxSize()) {
                     Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
                         Icon(Icons.Rounded.Code, null, Modifier.size(18.dp).padding(start = 8.dp))
                         Spacer(Modifier.width(8.dp))

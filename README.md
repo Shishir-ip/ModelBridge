@@ -50,10 +50,11 @@ Clean black & white Material 3 design · light / dark / auto theme · smooth ani
 - **One local endpoint** — Start/Stop toggle, copy-ready Base URL + Local API Key
 - **Smart port handling** — if the port is busy (`EADDRINUSE`), ModelBridge automatically binds the next free port and updates the URL; manual port change in Settings restarts the server instantly
 - **Built-in AI chat** — chat with your keys right in the app: Auto mode with the same zero-interruption failover, or pick one exact key; projects, saved sessions, resume where you left off, regenerate, system prompts
-- **Agent mode (agentic IDE)** — give it a task and it plans, searches the web, writes & edits real project files, generates PDF/DOCX/TXT documents, previews HTML, and can compile a signed Android APK via GitHub Actions — rotating keys automatically when limits hit
+- **Agent mode (agentic IDE)** — give it a task and it plans, searches the web, writes & edits real project files, generates PDF/DOCX/PPTX/TXT documents, creates & fetches images, previews HTML, and can compile a signed Android APK via GitHub Actions — rotating keys automatically when limits hit
 - **Rich chat rendering** — full Markdown, syntax-highlighted code with copy, LaTeX math (MathJax), tables, and one-tap **Run** for HTML blocks in a live preview — all rendered offline
-- **Chat attachments** — tap **+** to add photos (vision models) or text-based files (code, txt, md, json, csv…) to any message
-- **Voice typing** — OmniScribe-style mic with a live sound visualizer: audio is transcribed through ChatGPT's free transcribe endpoint (any language, no key), with optional Whisper fallback via your own keys
+- **Attachments in Chat & Agent** — tap **+** to add photos (vision models) or text-based files (code, txt, md, json, csv…); agent attachments are copied into the workspace so its tools can read/edit them
+- **AI image generation** — in Chat (ask *"generate an image of…"* or use **+ → Create image**) and in Agent (`generate_image`), using your Gemini / OpenAI / OpenRouter keys with the same failover
+- **Voice typing** — OmniScribe-style mic with a live sound visualizer in both Chat and Agent: audio is transcribed through ChatGPT's free transcribe endpoint (any language, no key), with optional Whisper fallback via your own keys
 - **Multi-key vault** — unlimited keys per provider, each with its own model code, label, enable/disable and manual order
 - **15 provider presets + custom** — Gemini, Groq, OpenRouter, OpenAI, Anthropic, Mistral, DeepSeek, Together, Cerebras, xAI, Fireworks, SambaNova, Perplexity, GitHub Models, or any OpenAI-compatible host
 - **Automatic real-time failover** — 429/5xx/network errors trigger cooldown + instant switch; auth errors cool down longer; configurable timers
@@ -83,7 +84,8 @@ The **Chat** tab is a full AI chat client powered by the same key vault:
 - **Exact key mode** — pin a chat to one specific key/provider from the chip under the title.
 - **Projects & sessions** — group chats into projects, rename, move, delete. Every session is saved on-device; close the app and resume exactly where you left off.
 - **Rich answers** — Markdown, highlighted code blocks with copy buttons, LaTeX math, tables, and a **Run** button on HTML blocks that opens a live interactive preview.
-- **Per-chat system prompt**, regenerate, stop mid-stream, and a live "which key is answering" indicator.
+- **Per-chat system prompt**, stop mid-stream, and a live "which key is answering" indicator. Copy and **regenerate** are small icon buttons under each reply (ChatGPT-style).
+- **Image generation** — ask *"generate an image of a cat on a boat"*, pick **+ → Create image**, or pin an image model (e.g. `gemini-2.5-flash-image`). The picture is generated with your image-capable keys (Gemini free tier works), shown inline, and can be regenerated. Attach a photo first to edit it instead.
 - **Attachments** — the **+** button adds images (sent to vision-capable models) or text-based files (inlined into the prompt). Up to 4 per message.
 - **Voice typing** — tap the mic, speak, then **stop** to insert the text or **send** to fire it straight into the chat. Uses the same mechanism as [OmniScribe](https://github.com/Shishir-ip/OmniScribe): an anonymous ChatGPT transcribe session — any language, no API key. If that unofficial endpoint is unavailable, ModelBridge can fall back to Whisper on your Groq / OpenAI / Mistral keys (Settings → Voice typing).
 
@@ -91,10 +93,12 @@ The **Chat** tab is a full AI chat client powered by the same key vault:
 
 The **Agent** tab works like Codex / Claude Code: you give it a task in plain language and it autonomously plans, acts, and delivers — using your key vault with the same zero-interruption failover.
 
-- **Tool loop** — the agent calls real tools step by step: `set_plan`, `web_search`, `web_fetch`, `write_file`, `edit_file`, `read_file`, `list_files`, `delete_file`, `make_pdf`, `make_docx`, `github_build`, `github_release`. Every call shows as an expandable card with its arguments and result, plus a live plan checklist.
+- **Tool loop** — the agent calls real tools step by step: `set_plan`, `web_search`, `web_fetch`, `write_file`, `edit_file`, `read_file`, `list_files`, `delete_file`, `make_pdf`, `make_docx`, `make_pptx`, `fetch_image`, `generate_image`, `github_build`, `github_release`. Every call shows as an expandable card with its arguments and result, plus a live plan checklist. Generated/downloaded images preview inline.
+- **Same composer as Chat** — **+** attachments (photos go to vision models *and* into the workspace; text files are copied in for `read_file`/`edit_file`), mic with the live visualizer, and copy/regenerate icons under replies.
 - **Web research** — `web_search` (DuckDuckGo, no key needed) and `web_fetch` (readable text extraction) run as background HTTP calls; no browser pops up.
-- **Real files on your phone** — projects are created/edited in a workspace you can browse in-app (syntax-highlighted editor), export as ZIP, or share.
+- **Real files on your phone** — projects are created/edited in a workspace you can browse in-app (syntax-highlighted viewer with image preview), export per-file or as a **whole-project ZIP**, or share. Any text-based type works: code, CSV, JSON, SVG, HTML, YAML, SQL, scripts…
 - **Documents, fully on-device** — ask for *"a paper on Bangladesh rivers in PDF"* and it researches, writes, and generates a real formatted **PDF** (Android `PdfDocument`), **DOCX** (valid Word XML), or **TXT/Markdown** — no cloud build needed.
+- **PowerPoint with pictures** — *"make a 10-slide presentation on Bangladesh rivers with photos"*: the agent researches, downloads real photos (`fetch_image`) or creates artwork (`generate_image`), then builds a valid **PPTX** (`make_pptx`) with title/section/content layouts and embedded images. Opens in PowerPoint, WPS and Google Slides.
 - **Live HTML preview** — generated web projects run in the built-in WebView.
 - **Signed APK builds** — for *"build me an Android app"*, the agent writes the whole project, pushes it to a private GitHub repo, and triggers a **GitHub Actions** workflow that compiles and signs the APK; ModelBridge polls, downloads the artifact, and pops the installer. One-time setup: **Settings → Agent → Connect GitHub** with a classic token (`repo` + `workflow` scopes). The token is verified on connect (account + scopes) and the connection stays active until you press Disconnect.
 - **One prompt → app → release → install** — `github_release` publishes a GitHub Release on the built repo, attaches the APK as a download asset, and can make the repo public so the link works without login. The agent finishes with the release page link, a direct APK download link, and the Install card — no manual git commands or website clicks needed.
@@ -102,7 +106,7 @@ The **Agent** tab works like Codex / Claude Code: you give it a task in plain la
 
 | Task | Needs GitHub? |
 |---|---|
-| Documents (PDF/DOCX/TXT/MD), web projects, research, file editing | No |
+| Documents (PDF/DOCX/PPTX/TXT/MD), images, web projects, research, file editing | No |
 | Compiling a signed Android APK | Yes (one-time token) |
 
 ## Use it in your IDE
@@ -171,7 +175,7 @@ claude
 
 ## Privacy
 
-Your provider keys are stored **only on your phone** and are sent only to the providers you configured. ModelBridge has no analytics, no accounts, no cloud. The server only listens on your local network and requires the local API key. Voice typing sends the recorded audio to ChatGPT's transcribe endpoint (or to your own Whisper provider, if selected) — nothing else.
+Your provider keys are stored **only on your phone** and are sent only to the providers you configured. ModelBridge has no analytics, no accounts, no cloud. The server only listens on your local network and requires the local API key. Voice typing sends the recorded audio to ChatGPT's transcribe endpoint (or to your own Whisper provider, if selected); image generation sends your prompt to the image-capable provider keys you added — nothing else.
 
 ## Build from source
 
