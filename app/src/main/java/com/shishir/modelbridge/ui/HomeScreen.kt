@@ -3,6 +3,7 @@ package com.shishir.modelbridge.ui
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
@@ -21,6 +22,7 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.text.font.FontWeight
@@ -46,13 +48,14 @@ fun BridgeLogo(modifier: Modifier = Modifier, color: Color = MaterialTheme.color
 }
 
 @Composable
-fun HomeScreen(onStartServer: () -> Unit, onOpenKeys: () -> Unit, onOpenSettings: () -> Unit, onOpenAbout: () -> Unit) {
+fun HomeScreen(onStartServer: () -> Unit, onOpenKeys: () -> Unit, onOpenSettings: () -> Unit, onOpenAbout: () -> Unit, onOpenPlayground: () -> Unit = {}) {
     val state by Store.state.collectAsState()
     val recoveryNotice by Store.recoveryNotice.collectAsState()
     val haptic = mbHaptic()
     val context = androidx.compose.ui.platform.LocalContext.current
     var ip by remember { mutableStateOf(Net.localIpv4()) }
     var now by remember { mutableStateOf(System.currentTimeMillis()) }
+    var showConnect by remember { mutableStateOf(false) }
 
     LaunchedEffect(state.serverRunning) {
         while (state.serverRunning) {
@@ -151,6 +154,23 @@ fun HomeScreen(onStartServer: () -> Unit, onOpenKeys: () -> Unit, onOpenSettings
                     Spacer(Modifier.height(8.dp))
                     CopyField("Local API Key", state.settings.localApiKey)
                     Spacer(Modifier.height(10.dp))
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        OutlinedButton(onClick = { haptic(HapticFeedbackType.TextHandleMove); showConnect = true },
+                            modifier = Modifier.weight(1f), shape = RoundedCornerShape(12.dp),
+                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp)) {
+                            Icon(Icons.Rounded.QrCode2, null, Modifier.size(15.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text("QR / IDE setup", fontSize = 12.sp, maxLines = 1)
+                        }
+                        OutlinedButton(onClick = { haptic(HapticFeedbackType.TextHandleMove); onOpenPlayground() },
+                            modifier = Modifier.weight(1f), shape = RoundedCornerShape(12.dp),
+                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp)) {
+                            Icon(Icons.Rounded.Science, null, Modifier.size(15.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text("Test request", fontSize = 12.sp, maxLines = 1)
+                        }
+                    }
+                    Spacer(Modifier.height(10.dp))
                     Text("Paste both into any OpenAI-compatible app, IDE or extension. Anthropic (/v1/messages) and Gemini (/v1beta) endpoints also work.",
                         fontSize = 11.sp, lineHeight = 15.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
@@ -183,13 +203,13 @@ fun HomeScreen(onStartServer: () -> Unit, onOpenKeys: () -> Unit, onOpenSettings
         SectionHeader("Overview")
         Spacer(Modifier.height(6.dp))
         Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            StatCard("Requests", state.totalRequests.toString(), MaterialTheme.colorScheme.onSurface, Modifier.weight(1f))
-            StatCard("Failovers", state.totalFailovers.toString(), Accent.blue, Modifier.weight(1f))
+            AnimatedStatCard("Requests", state.totalRequests, MaterialTheme.colorScheme.onSurface, Modifier.weight(1f))
+            AnimatedStatCard("Failovers", state.totalFailovers, Accent.blue, Modifier.weight(1f))
         }
         Spacer(Modifier.height(10.dp))
         Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            StatCard("Active keys", activeKeys.toString(), Accent.green, Modifier.weight(1f))
-            StatCard("Cooling down", coolingKeys.toString(), if (coolingKeys > 0) Accent.amber else MaterialTheme.colorScheme.onSurfaceVariant, Modifier.weight(1f))
+            AnimatedStatCard("Active keys", activeKeys.toLong(), Accent.green, Modifier.weight(1f))
+            AnimatedStatCard("Cooling down", coolingKeys.toLong(), if (coolingKeys > 0) Accent.amber else MaterialTheme.colorScheme.onSurfaceVariant, Modifier.weight(1f))
         }
 
         // ---- Activity chart ----
@@ -220,10 +240,76 @@ fun HomeScreen(onStartServer: () -> Unit, onOpenKeys: () -> Unit, onOpenSettings
                             color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1)
                     }
                     StatusBadge(status)
+                    if (status == "Cooling Down") {
+                        Spacer(Modifier.width(8.dp))
+                        val total = (key.cooldownUntil - now).coerceAtLeast(1)
+                        CooldownRing(
+                            fraction = 1f - (total.toFloat() / (state.settings.rateLimitCooldownSec * 1000f).coerceAtLeast(1f)),
+                            color = Accent.amber, modifier = Modifier.size(18.dp)
+                        )
+                    }
                 }
             }
         }
         Spacer(Modifier.height(24.dp))
+    }
+
+    // ---- QR + IDE configuration snippets ----
+    if (showConnect) {
+        val clip = androidx.compose.ui.platform.LocalClipboardManager.current
+        val model = state.profiles.firstOrNull { it.id == state.settings.defaultProfileId }?.exposedModel
+            ?: state.keys.firstOrNull { it.enabled }?.effectiveModel() ?: "modelbridge"
+        val qr = remember(baseUrl, state.settings.localApiKey) {
+            runCatching { Qr.encode(Qr.connectPayload(baseUrl, state.settings.localApiKey), 480).asImageBitmap() }.getOrNull()
+        }
+        AlertDialog(
+            onDismissRequest = { showConnect = false },
+            title = { Text("Connect a device") },
+            text = {
+                Column(Modifier.heightIn(max = 420.dp).verticalScroll(rememberScrollState())) {
+                    if (qr != null) {
+                        Box(Modifier.fillMaxWidth().background(Color.White, RoundedCornerShape(14.dp)).padding(14.dp),
+                            contentAlignment = Alignment.Center) {
+                            androidx.compose.foundation.Image(qr, "Connection QR", Modifier.size(190.dp))
+                        }
+                        Spacer(Modifier.height(8.dp))
+                        Text("Scan with any QR reader — contains Base URL + key.", fontSize = 11.sp,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        Spacer(Modifier.height(12.dp))
+                    }
+                    Qr.snippets(baseUrl, state.settings.localApiKey, model).forEach { s ->
+                        Text(s.ide, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+                        Text(s.fileName, fontSize = 10.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        Spacer(Modifier.height(4.dp))
+                        Box(Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.surfaceVariant, RoundedCornerShape(10.dp)).padding(10.dp)) {
+                            Text(s.json, fontSize = 10.5.sp, fontFamily = androidx.compose.ui.text.font.FontFamily.Monospace,
+                                lineHeight = 15.sp)
+                        }
+                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+                            TextButton(onClick = {
+                                clip.setText(androidx.compose.ui.text.AnnotatedString(s.json))
+                                android.widget.Toast.makeText(context, "Copied", android.widget.Toast.LENGTH_SHORT).show()
+                            }) { Text("Copy", fontSize = 12.sp) }
+                        }
+                        Spacer(Modifier.height(6.dp))
+                    }
+                }
+            },
+            confirmButton = { TextButton(onClick = { showConnect = false }) { Text("Close") } }
+        )
+    }
+}
+
+@Composable
+private fun AnimatedStatCard(label: String, value: Long, tint: Color, modifier: Modifier = Modifier) {
+    Column(
+        modifier.background(MaterialTheme.colorScheme.surface, CardShape)
+            .border(1.dp, MaterialTheme.colorScheme.outlineVariant, CardShape)
+            .padding(14.dp)
+    ) {
+        AnimatedNumber(value, style = MaterialTheme.typography.headlineSmall, color = tint)
+        Spacer(Modifier.height(2.dp))
+        Text(label, fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1)
     }
 }
 

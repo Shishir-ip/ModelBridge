@@ -1,0 +1,43 @@
+<?xml version="1.0" encoding="utf-8"?>
+<shortcuts xmlns:android="http://schemas.android.com/apk/res/android">
+    <shortcut
+        android:shortcutId="start_server"
+        android:enabled="true"
+        android:icon="@drawable/ic_stat_bridge"
+        android:shortcutShortLabel="@string/shortcut_start_server"
+        android:shortcutLongLabel="@string/shortcut_start_server">
+        <intent
+            android:action="android.intent.action.VIEW"
+            android:targetPackage="com.shishir.modelbridge"
+            android:targetClass="com.shishir.modelbridge.MainActivity">
+            <extra android:name="shortcut" android:value="start_server" />
+        </intent>
+    </shortcut>
+    <shortcut
+        android:shortcutId="new_chat"
+        android:enabled="true"
+        android:icon="@drawable/ic_stat_bridge"
+        android:shortcutShortLabel="@string/shortcut_new_chat"
+        android:shortcutLongLabel="@string/shortcut_new_chat">
+        <intent
+            android:action="android.intent.action.VIEW"
+            android:targetPackage="com.shishir.modelbridge"
+            android:targetClass="com.shishir.modelbridge.MainActivity">
+            <extra android:name="route" android:value="chat" />
+        </intent>
+    </shortcut>
+    <shortcut
+        android:shortcutId="new_task"
+        android:enabled="true"
+        android:icon="@drawable/ic_stat_bridge"
+        android:shortcutShortLabel="@string/shortcut_new_task"
+        android:shortcutLongLabel="@string/shortcut_new_task">
+        <intent
+            android:action="android.intent.action.VIEW"
+            android:targetPackage="com.shishir.modelbridge"
+            android:targetClass="com.shishir.modelbridge.MainActivity">
+            <extra android:name="route" android:value="agent" />
+            <extra android:name="new_task" android:value="1" />
+        </intent>
+    </shortcut>
+</shortcuts>

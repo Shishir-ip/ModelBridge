@@ -1,4 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="app_name">ModelBridge</string>
+    <string name="shortcut_start_server">Start server</string>
+    <string name="shortcut_new_chat">New chat</string>
+    <string name="shortcut_new_task">New agent task</string>
+    <string name="widget_description">Server status and one-tap start/stop</string>
 </resources>

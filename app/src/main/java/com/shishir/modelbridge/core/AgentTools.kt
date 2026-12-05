@@ -6,6 +6,8 @@ import android.graphics.pdf.PdfDocument
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.jsonArray
+import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import okhttp3.OkHttpClient
 import okhttp3.Request
@@ -38,6 +40,7 @@ object AgentTools {
 
     fun writeFile(root: File, path: String, content: String): String {
         val f = resolve(root, path)
+        if (root.listFiles()?.isNotEmpty() == true) runCatching { Checkpoints.snapshot(root, "write") }
         f.parentFile?.mkdirs()
         f.writeText(content)
         return "Wrote ${content.length} chars to $path"
@@ -56,6 +59,7 @@ object AgentTools {
         val f = resolve(root, path)
         require(f.exists()) { "file not found: $path" }
         val updated = applyEdit(f.readText(), oldText, newText, replaceAll)
+        runCatching { Checkpoints.snapshot(root, "edit") }
         f.writeText(updated)
         return "Edited $path"
     }
@@ -87,6 +91,7 @@ object AgentTools {
     fun deleteFile(root: File, path: String): String {
         val f = resolve(root, path)
         require(f.exists()) { "file not found: $path" }
+        runCatching { Checkpoints.snapshot(root, "delete") }
         f.deleteRecursively()
         return "Deleted $path"
     }
@@ -274,6 +279,51 @@ object AgentTools {
 
     fun str(o: JsonObject, k: String): String = o[k]?.jsonPrimitive?.content ?: ""
 
+    private fun rowsOf(jsonStr: String): List<List<String>> =
+        runCatching {
+            Json.parseToJsonElement(jsonStr).jsonArray.map { row ->
+                row.jsonArray.map { it.jsonPrimitive.content }
+            }
+        }.getOrDefault(emptyList())
+
+    fun makeXlsx(root: File, path: String, sheetsJson: String): String {
+        val sheets = runCatching {
+            Json.parseToJsonElement(sheetsJson).jsonArray.map { sh ->
+                val o = sh.jsonObject
+                (o["name"]?.jsonPrimitive?.content ?: "Sheet") to
+                    (o["rows"]?.jsonArray?.map { r -> r.jsonArray.map { it.jsonPrimitive.content } } ?: emptyList())
+            }
+        }.getOrDefault(emptyList())
+        if (sheets.isEmpty() || sheets.all { it.second.isEmpty() }) return "Error: sheets must contain at least one row."
+        val f = resolve(root, path)
+        f.parentFile?.mkdirs()
+        f.writeBytes(DocsX.xlsx(sheets))
+        return "Created spreadsheet: $path (${sheets.size} sheet(s), ${sheets.sumOf { it.second.size }} rows, ${f.length()} bytes)"
+    }
+
+    fun makeCsv(root: File, path: String, rowsJson: String): String {
+        val rows = rowsOf(rowsJson)
+        if (rows.isEmpty()) return "Error: rows must contain at least one row."
+        val f = resolve(root, path)
+        f.parentFile?.mkdirs()
+        f.writeBytes(DocsX.csv(rows))
+        return "Created CSV: $path (${rows.size} rows, ${f.length()} bytes)"
+    }
+
+    fun makeEpub(root: File, path: String, title: String, author: String, chaptersJson: String): String {
+        val chapters = runCatching {
+            Json.parseToJsonElement(chaptersJson).jsonArray.map { ch ->
+                val o = ch.jsonObject
+                (o["title"]?.jsonPrimitive?.content ?: "Chapter") to (o["content"]?.jsonPrimitive?.content ?: "")
+            }
+        }.getOrDefault(emptyList())
+        if (chapters.isEmpty()) return "Error: chapters must contain at least one chapter."
+        val f = resolve(root, path)
+        f.parentFile?.mkdirs()
+        f.writeBytes(DocsX.epub(title.ifBlank { "Untitled" }, author.ifBlank { "ModelBridge Agent" }, chapters))
+        return "Created e-book: $path (${chapters.size} chapters, ${f.length()} bytes)"
+    }
+
     /** Execute a non-GitHub tool. Returns the text fed back to the model. */
     fun execute(name: String, args: JsonObject, root: File): String = try {
         when (name) {
@@ -286,6 +336,24 @@ object AgentTools {
             "make_pdf" -> makePdf(root, str(args, "path"), str(args, "title"), str(args, "content"))
             "make_docx" -> makeDocx(root, str(args, "path"), str(args, "title"), str(args, "content"))
             "make_pptx" -> makePptx(root, str(args, "path"), args["slides"]?.toString() ?: "[]")
+            "make_xlsx" -> makeXlsx(root, str(args, "path"), args["sheets"]?.toString() ?: "[]")
+            "make_csv" -> makeCsv(root, str(args, "path"), args["rows"]?.toString() ?: "[]")
+            "make_epub" -> makeEpub(root, str(args, "path"), str(args, "title"), str(args, "author"), args["chapters"]?.toString() ?: "[]")
+            "search_workspace" -> AgentExtras.searchWorkspace(root, str(args, "query"))
+            "remember" -> AgentExtras.writeMemory(root, str(args, "content"))
+            "run_js" -> AgentExtras.runJs(str(args, "code"))
+            "list_checkpoints" -> {
+                val cps = Checkpoints.list(root)
+                if (cps.isEmpty()) "(no checkpoints yet)"
+                else cps.joinToString("\n") { it.name.removeSuffix(".zip") }
+            }
+            "restore_checkpoint" -> {
+                val id = str(args, "id")
+                val cp = Checkpoints.list(root).firstOrNull { it.name.removeSuffix(".zip") == id }
+                    ?: return "Error: checkpoint '$id' not found — call list_checkpoints."
+                Checkpoints.restore(root, cp)
+                "Restored workspace from checkpoint $id"
+            }
             "fetch_image" -> fetchImage(root, str(args, "url"), str(args, "path"))
             "web_search" -> {
                 val q = str(args, "query")

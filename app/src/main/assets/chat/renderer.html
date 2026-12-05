@@ -140,6 +140,7 @@ window.MathJax = {
 <script src="markdown-it.min.js"></script>
 <script src="highlight.min.js"></script>
 <script src="tex-svg.js"></script>
+<script src="mermaid.min.js"></script>
 </head>
 <body data-theme="light">
 <script>document.body.setAttribute('data-theme', window.__mbDark ? 'dark' : 'light');</script>
@@ -185,6 +186,7 @@ window.MathJax = {
     var t = tokens[idx];
     var lang = (t.info || '').trim().split(/\s+/)[0].toLowerCase();
     var code = t.content;
+    if (lang === 'mermaid') return '<pre class="mermaid">' + esc(code) + '</pre>';
     var id = codes.length; codes.push({ code: code, lang: lang });
     var hi;
     try {
@@ -210,18 +212,25 @@ window.MathJax = {
 
   var SVG_COPY = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>';
   var SVG_REGEN = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="23 4 23 10 17 10"/><polyline points="1 20 1 14 7 14"/><path d="M3.51 9a9 9 0 0 1 14.85-3.36L23 10M1 14l4.64 4.36A9 9 0 0 0 20.49 15"/></svg>';
+  var SVG_SPEAK = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/><path d="M15.54 8.46a5 5 0 0 1 0 7.07M19.07 4.93a10 10 0 0 1 0 14.14"/></svg>';
+  var SVG_EDIT = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M11 4H4a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7"/><path d="M18.5 2.5a2.121 2.121 0 0 1 3 3L12 15l-4 1 1-4 9.5-9.5z"/></svg>';
 
-  function actionsHtml(copyIdx, showRegen, regenFn){
+  function actionsHtml(copyIdx, showRegen, regenFn, speakIdx){
     var h = '<div class="actions"><button class="iconbtn" title="Copy" onclick="copyMsg(' + copyIdx + ')">' + SVG_COPY + '</button>';
+    if (speakIdx != null) h += '<button class="iconbtn" title="Read aloud" onclick="speakMsg(' + speakIdx + ')">' + SVG_SPEAK + '</button>';
     if (showRegen) h += '<button class="iconbtn" title="Regenerate" onclick="' + regenFn + '()">' + SVG_REGEN + '</button>';
     return h + '</div>';
   }
+
+  window.speakMsg = function(i){ if (window.MB && MB.speak && msgs[i]) MB.speak(msgs[i].id || String(i), msgs[i].content); };
+  window.editMsg = function(i){ if (window.MB && MB.editMessage && msgs[i]) MB.editMessage(msgs[i].id || String(i)); };
+  window.openImage = function(src){ if (window.MB && MB.openImage) MB.openImage(src); };
 
   function imgsHtml(atts, cls){
     var imgs = (atts || []).filter(function(a){ return a.isImage && a.data; });
     if (!imgs.length) return '';
     return '<div class="imgs ' + cls + '">' + imgs.map(function(a){
-      return '<img src="data:' + esc(a.mimeType) + ';base64,' + a.data + '" alt="' + esc(a.name) + '">';
+      return '<img src="data:' + esc(a.mimeType) + ';base64,' + a.data + '" alt="' + esc(a.name) + '" onclick="openImage(this.src)">';
     }).join('') + '</div>';
   }
 
@@ -236,6 +245,8 @@ window.MathJax = {
         }).join('') + '</div>';
       }
       if (m.content) inner += '<div class="bubble">' + esc(m.content) + '</div>';
+      inner += '<div class="actions"><button class="iconbtn" title="Edit & resend" onclick="editMsg(' + i + ')">' + SVG_EDIT + '</button>' +
+        '<button class="iconbtn" title="Copy" onclick="copyMsg(' + i + ')">' + SVG_COPY + '</button></div>';
       return '<div class="msg user"><div class="stack">' + inner + '</div></div>';
     }
     if (m.error){
@@ -250,9 +261,57 @@ window.MathJax = {
     var body = m.content ? renderMarkdown(m.content) : '';
     body += imgsHtml(m.attachments, 'assistant-imgs');
     if (streamingLast) body += '<span class="cursor"></span>';
-    var actions = (!streamingLast && (m.content || (m.attachments || []).length)) ? actionsHtml(i, showRegen, 'regen') : '';
+    var actions = (!streamingLast && (m.content || (m.attachments || []).length)) ? actionsHtml(i, showRegen, 'regen', i) : '';
     return '<div class="msg assistant">' + meta + '<div class="md">' + body + '</div>' + actions + '</div>';
   }
+
+  // ---- incremental streaming: patch only the last assistant message ----
+  var streamPending = null, streamRaf = 0, mathTimer = 0;
+  window.streamUpdate = function(text){
+    streamPending = text;
+    if (streamRaf) return;
+    streamRaf = requestAnimationFrame(function(){
+      streamRaf = 0;
+      var t = streamPending; streamPending = null;
+      if (t == null) return;
+      var nodes = document.querySelectorAll('#chat .msg.assistant');
+      var last = nodes[nodes.length - 1];
+      if (!last) { window.renderChat(JSON.stringify(msgs.concat([{ role:'assistant', content:t }])), { dark: window.__mbDark, streaming:true, pending:false, force:false }); return; }
+      var mdEl = last.querySelector('.md');
+      if (!mdEl) return;
+      if (msgs.length) msgs[msgs.length - 1].content = t;
+      mdEl.innerHTML = renderMarkdown(t) + '<span class="cursor"></span>';
+      var el = document.scrollingElement || document.documentElement;
+      if (el.scrollHeight - el.scrollTop - window.innerHeight < 160) window.scrollTo(0, document.body.scrollHeight);
+      if (/\$|\\\(|\\\[/.test(t)) {
+        clearTimeout(mathTimer);
+        mathTimer = setTimeout(function(){
+          if (window.MathJax && MathJax.typesetPromise) MathJax.typesetPromise([mdEl]).catch(function(){});
+        }, 350);
+      }
+    });
+  };
+
+  function runMermaid(){
+    if (!window.mermaid) return;
+    var nodes = document.querySelectorAll('.mermaid');
+    if (!nodes.length) return;
+    try {
+      mermaid.initialize({ startOnLoad:false, securityLevel:'loose', theme: window.__mbDark ? 'dark' : 'neutral' });
+      mermaid.run({ nodes: nodes }).catch(function(){});
+    } catch(e){}
+  }
+
+  // hide the app bottom bar while scrolling down, reveal on scroll up
+  var lastY = 0, accum = 0;
+  window.addEventListener('scroll', function(){
+    var y = window.scrollY || 0;
+    var dy = y - lastY; lastY = y;
+    accum += dy;
+    if (accum > 90) { if (window.MB && MB.onScroll) MB.onScroll(true); accum = 0; }
+    else if (accum < -60) { if (window.MB && MB.onScroll) MB.onScroll(false); accum = 0; }
+    if (y < 40 && window.MB && MB.onScroll) MB.onScroll(false);
+  }, { passive:true });
 
   window.renderChat = function(json, opts){
     msgs = JSON.parse(json);
@@ -276,6 +335,7 @@ window.MathJax = {
       try { if (MathJax.typesetClear) MathJax.typesetClear(); } catch(e){}
       MathJax.typesetPromise([document.getElementById('chat')]).catch(function(){});
     }
+    if (!opts.streaming) runMermaid();
     if (opts.force || nearBottom){
       window.scrollTo(0, document.body.scrollHeight);
     }
@@ -286,7 +346,7 @@ window.MathJax = {
     delete_file:'\uD83D\uDDD1\uFE0F', web_search:'\uD83D\uDD0D', web_fetch:'\uD83C\uDF10', make_pdf:'\uD83D\uDCC5',
     make_docx:'\uD83D\uDCC3', make_pptx:'\uD83D\uDCCA', generate_image:'\uD83C\uDFA8', fetch_image:'\uD83D\uDDBC\uFE0F',
     github_build:'\uD83D\uDD28', github_release:'\uD83D\uDE80', set_plan:'\uD83D\uDCCB' };
-  var ART_EXT = ['pdf','docx','pptx','txt','md','html','apk','csv','png','jpg','jpeg','webp','svg','zip','json'];
+  var ART_EXT = ['pdf','docx','pptx','xlsx','epub','txt','md','html','apk','csv','png','jpg','jpeg','webp','svg','zip','json'];
   var IMG_TOOLS = ['generate_image','fetch_image'];
 
   function toolSummary(name, args){
@@ -306,7 +366,8 @@ window.MathJax = {
     try {
       var a = JSON.parse(st.args || '{}');
       if ((st.tool === 'write_file' || st.tool === 'make_pdf' || st.tool === 'make_docx' ||
-           st.tool === 'make_pptx' || st.tool === 'generate_image' || st.tool === 'fetch_image') && a.path){
+           st.tool === 'make_pptx' || st.tool === 'make_xlsx' || st.tool === 'make_csv' || st.tool === 'make_epub' ||
+           st.tool === 'generate_image' || st.tool === 'fetch_image') && a.path){
         var ext = a.path.split('.').pop().toLowerCase();
         if (ART_EXT.indexOf(ext) >= 0) out.push({ path: a.path, install: ext === 'apk' });
       }
@@ -422,6 +483,7 @@ window.MathJax = {
       try { if (MathJax.typesetClear) MathJax.typesetClear(); } catch(e){}
       MathJax.typesetPromise([document.getElementById('chat')]).catch(function(){});
     }
+    if (!opts.running) runMermaid();
     if (opts.force || nearBottom){
       window.scrollTo(0, document.body.scrollHeight);
     }

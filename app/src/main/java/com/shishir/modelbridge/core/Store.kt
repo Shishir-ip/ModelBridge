@@ -25,10 +25,13 @@ object Store {
     fun init(context: Context) {
         if (::file.isInitialized) return
         val dir = context.applicationContext.filesDir
+        BridgeEngine.appContext = context.applicationContext
+        Notify.init(context.applicationContext)
+        Tts.init(context.applicationContext)
         file = File(dir, StateFile.MAIN)
         val result = StateFile.load(dir)
         // server cannot survive process death; reset flags
-        _state.value = result.state.copy(serverRunning = false, serverStarting = false)
+        _state.value = SecretBox.openState(result.state.copy(serverRunning = false, serverStarting = false))
         if (result.notice.isNotEmpty()) _recoveryNotice.value = result.notice
         // move legacy inline base64 images out of the state file (keeps it small & decode-safe);
         // runs off the main thread so a large legacy file cannot cause an ANR
@@ -42,8 +45,13 @@ object Store {
 
     fun dismissRecoveryNotice() { _recoveryNotice.value = null }
 
+    /** Full restore from an encrypted backup (replaces everything except live server flags). */
+    fun restore(s: PersistedState) = mutate {
+        s.copy(serverRunning = false, serverStarting = false)
+    }
+
     private fun persist() {
-        val snapshot = _state.value
+        val snapshot = SecretBox.sealState(_state.value)
         scope.launch {
             runCatching { StateFile.save(file.parentFile, snapshot) }
         }
@@ -88,6 +96,12 @@ object Store {
     }
 
     fun clearCooldown(id: String) = setCooldown(id, 0, "")
+
+    fun updateQuota(id: String, remaining: Long, resetAt: Long) = mutate { s ->
+        s.copy(keys = s.keys.map {
+            if (it.id == id) it.copy(quotaRemaining = remaining, quotaResetAt = resetAt) else it
+        })
+    }
 
     fun recordResult(id: String, success: Boolean) = mutate { s ->
         s.copy(

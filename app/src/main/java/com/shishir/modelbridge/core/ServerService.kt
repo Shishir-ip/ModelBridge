@@ -16,6 +16,8 @@ import android.os.PowerManager
 import android.content.ComponentName
 import android.service.quicksettings.TileService
 import androidx.core.app.NotificationCompat
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.launch
 import com.shishir.modelbridge.MainActivity
 import com.shishir.modelbridge.R
 
@@ -30,6 +32,8 @@ class ServerService : Service() {
     private var server: BridgeServer? = null
     private var wakeLock: PowerManager.WakeLock? = null
     private var wifiLock: WifiManager.WifiLock? = null
+    private val scope = kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.SupervisorJob() + kotlinx.coroutines.Dispatchers.Default)
+    private var thermalListener: PowerManager.OnThermalStatusChangedListener? = null
 
     override fun onBind(intent: Intent?): IBinder? = null
 
@@ -70,6 +74,9 @@ class ServerService : Service() {
             getSystemService(NotificationManager::class.java).notify(NOTIF_ID, buildNotification(urlFor(boundPort)))
             acquireLocks()
             syncTile()
+            if (Store.state.value.settings.mdns) Mdns.register(this, boundPort)
+            startIdleWatch()
+            registerThermal()
         } catch (e: Exception) {
             Store.log(LogEntry(type = LogType.ERROR, message = "Server failed to start: ${e.message}"))
             Store.setServerRunning(false)
@@ -140,7 +147,45 @@ class ServerService : Service() {
             .build()
     }
 
+    /** Optional idle auto-stop: after N minutes without a request, stop to save battery. */
+    private fun startIdleWatch() {
+        scope.launch {
+            while (server != null) {
+                kotlinx.coroutines.delay(30_000)
+                val mins = Store.state.value.settings.idleStopMinutes
+                if (mins > 0 && System.currentTimeMillis() - BridgeServer.lastRequestAt > mins * 60_000L) {
+                    Store.log(LogEntry(type = LogType.INFO, message = "Idle for $mins min → auto-stopping server"))
+                    stopSelf()
+                    break
+                }
+            }
+        }
+    }
+
+    /** Pause serving while the phone is thermally throttled (battery + hardware protection). */
+    private fun registerThermal() {
+        if (Build.VERSION.SDK_INT < 29) return
+        val pm = getSystemService(PowerManager::class.java)
+        val l = PowerManager.OnThermalStatusChangedListener { status ->
+            val hot = status >= PowerManager.THERMAL_STATUS_SEVERE
+            if (hot != BridgeServer.thermalPaused) {
+                BridgeServer.thermalPaused = hot
+                Store.log(LogEntry(type = if (hot) LogType.INFO else LogType.SUCCESS,
+                    message = if (hot) "Phone is hot → pausing requests until it cools" else "Phone cooled → resuming requests"))
+            }
+        }
+        thermalListener = l
+        runCatching { pm.addThermalStatusListener(mainExecutor, l) }
+    }
+
     override fun onDestroy() {
+        scope.cancel()
+        thermalListener?.let { l ->
+            if (Build.VERSION.SDK_INT >= 29) runCatching { getSystemService(PowerManager::class.java).removeThermalStatusListener(l) }
+        }
+        thermalListener = null
+        BridgeServer.thermalPaused = false
+        Mdns.unregister(this)
         runCatching { server?.stop() }
         server = null
         runCatching { wakeLock?.takeIf { it.isHeld }?.release() }

@@ -19,6 +19,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.shishir.modelbridge.BuildConfig
+import com.shishir.modelbridge.core.Store
 import com.shishir.modelbridge.core.UpdateInfo
 import com.shishir.modelbridge.core.Updater
 import kotlinx.coroutines.launch
@@ -84,6 +85,22 @@ fun AboutScreen(onBack: () -> Unit) {
                 "ModelBridge hosts an OpenAI-compatible API on your Wi-Fi network. Requests from your IDE are forwarded to your stored provider keys. When a key hits a rate limit or fails, it goes on cooldown and the next key takes over instantly — even across providers.\n\nSupported client APIs: OpenAI (/v1/chat/completions, /v1/completions, /v1/models, /v1/embeddings), Anthropic (/v1/messages) and Gemini (/v1beta/models/…:generateContent).",
                 fontSize = 12.sp, lineHeight = 17.sp, color = MaterialTheme.colorScheme.onSurfaceVariant
             )
+        }
+        Spacer(Modifier.height(14.dp))
+        MbCard {
+            Text("Diagnostics", fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+            Spacer(Modifier.height(6.dp))
+            val total = com.shishir.modelbridge.JankMonitor.total.get()
+            val janky = com.shishir.modelbridge.JankMonitor.janky.get()
+            Text(
+                if (Store.state.value.settings.jankDiagnostics)
+                    "Frames tracked: $total · janky: $janky (${if (total > 0) (janky * 100 / total) else 0}%). Enable/disable in Settings → Diagnostics."
+                else "Frame-timing diagnostics are off (Settings → Diagnostics).",
+                fontSize = 12.sp, lineHeight = 17.sp, color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+            Spacer(Modifier.height(6.dp))
+            Text("Auto-update via Obtainium: add https://github.com/Shishir-ip/ModelBridge as an app source.",
+                fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
         Spacer(Modifier.height(14.dp))
         Text("Made by Shishir · MIT License", fontSize = 11.sp,

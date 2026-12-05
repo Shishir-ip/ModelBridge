@@ -10,6 +10,7 @@ import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.put
 import kotlinx.serialization.json.putJsonArray
+import kotlinx.serialization.json.putJsonObject
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
@@ -256,6 +257,84 @@ jobs:
     }
 
     /** Blocking; run on IO. [status] receives human-readable progress lines. */
+    /** Publish an HTML site from the workspace to GitHub Pages; returns the public URL. */
+    fun pages(root: File, repoName: String, folder: String, status: (String) -> Unit): String {
+        if (token.isBlank()) return "Error: no GitHub token configured. Ask the user to connect GitHub in Settings → Agent."
+        try {
+            status("Connecting to GitHub…")
+            val (userCode, userBody) = api("GET", "/user")
+            if (userCode != 200) return "Error: GitHub token rejected (HTTP $userCode): ${apiError(userBody)}"
+            val owner = obj(userBody)["login"]?.jsonPrimitive?.content ?: return "Error: could not read GitHub user."
+            val repo = sanitizeRepoName(repoName)
+            status("Preparing repository $owner/$repo…")
+            val (createCode, createBody) = api("POST", "/user/repos",
+                buildJsonObject { put("name", repo); put("private", false); put("auto_init", true); put("description", "Published by ModelBridge Agent") }.toString())
+            if (createCode != 201 && createCode != 422) return "Error: could not create repo (HTTP $createCode): ${apiError(createBody)}"
+            var branch = "main"
+            for (i in 0 until 5) {
+                val (rc, rb) = api("GET", "/repos/$owner/$repo")
+                if (rc == 200) { branch = obj(rb)["default_branch"]?.jsonPrimitive?.content ?: "main"; break }
+                Thread.sleep(1000)
+            }
+            val initErr = ensureInitialized(owner, repo, branch)
+            if (initErr != null) return initErr
+            val base = if (folder.isBlank()) root else AgentTools.resolve(root, folder)
+            if (!base.isDirectory) return "Error: folder '$folder' not found in the workspace."
+            val files = base.walkTopDown()
+                .filter { it.isFile && !it.path.contains(".mb-checkpoints") && it.length() <= 2_000_000 }
+                .take(200).toList()
+            if (files.none { it.name.equals("index.html", true) })
+                return "Error: no index.html found${if (folder.isBlank()) "" else " in '$folder'"}. Write the site first."
+            status("Uploading ${files.size} site file(s)…")
+            val treeEntries = mutableListOf<JsonObject>()
+            for (f in files) {
+                if (isCancelled()) return "Stopped"
+                val rel = f.relativeTo(base).path.replace('\\', '/')
+                val b64 = android.util.Base64.encodeToString(f.readBytes(), android.util.Base64.NO_WRAP)
+                val (code, body) = postBlob(owner, repo, branch, b64)
+                if (code != 201) return "Error: upload failed for $rel (HTTP $code): ${apiError(body)}"
+                val sha = obj(body)["sha"]?.jsonPrimitive?.content ?: continue
+                treeEntries.add(buildJsonObject { put("path", rel); put("mode", "100644"); put("type", "blob"); put("sha", sha) })
+            }
+            val (treeCode, treeBody) = api("POST", "/repos/$owner/$repo/git/trees",
+                buildJsonObject { putJsonArray("tree") { treeEntries.forEach { add(it) } } }.toString())
+            val treeSha = obj(treeBody)["sha"]?.jsonPrimitive?.content
+                ?: return "Error: tree creation failed (HTTP $treeCode): ${apiError(treeBody)}"
+            val (refCode, refBody) = api("GET", "/repos/$owner/$repo/git/ref/heads/$branch")
+            val parent = if (refCode == 200) obj(obj(refBody)["object"]?.toString() ?: "{}")["sha"]?.jsonPrimitive?.content else null
+            val (commitCode, commitResp) = api("POST", "/repos/$owner/$repo/git/commits", buildJsonObject {
+                put("message", "ModelBridge Agent site publish")
+                put("tree", treeSha)
+                if (parent != null) putJsonArray("parents") { add(parent) }
+            }.toString())
+            if (commitCode != 201) return "Error: commit failed (HTTP $commitCode): ${apiError(commitResp)}"
+            val commitSha = obj(commitResp)["sha"]?.jsonPrimitive?.content ?: return "Error: commit sha missing."
+            val refResult = if (parent != null) api("PATCH", "/repos/$owner/$repo/git/refs/heads/$branch",
+                buildJsonObject { put("sha", commitSha); put("force", true) }.toString())
+            else api("POST", "/repos/$owner/$repo/git/refs",
+                buildJsonObject { put("ref", "refs/heads/$branch"); put("sha", commitSha) }.toString())
+            if (refResult.first !in 200..299) return "Error: branch update failed (HTTP ${refResult.first}): ${apiError(refResult.second)}"
+            status("Enabling GitHub Pages…")
+            val (pgCode, pgBody) = api("POST", "/repos/$owner/$repo/pages",
+                buildJsonObject { putJsonObject("source") { put("branch", branch); put("path", "/") } }.toString())
+            if (pgCode !in 200..299 && pgCode != 409) return "Error: could not enable Pages (HTTP $pgCode): ${apiError(pgBody)}"
+            var url = "https://$owner.github.io/$repo/"
+            for (i in 0 until 12) {
+                if (isCancelled()) return "Stopped"
+                Thread.sleep(5000)
+                val (gc, gb) = api("GET", "/repos/$owner/$repo/pages")
+                if (gc == 200) {
+                    val o = obj(gb)
+                    url = o["html_url"]?.jsonPrimitive?.content ?: url
+                    if (o["status"]?.jsonPrimitive?.content == "built") break
+                }
+            }
+            return "Published site: $url (public, no login needed). Repo: https://github.com/$owner/$repo — share the URL with the user."
+        } catch (e: Exception) {
+            return "Error: pages publish failed: ${e.message ?: e.javaClass.simpleName}"
+        }
+    }
+
     fun run(root: File, repoName: String, commitMessage: String, status: (String) -> Unit): String {
         if (token.isBlank()) return "Error: no GitHub token configured. Ask the user to connect GitHub (classic token with repo + workflow scopes) in Settings → Agent."
         try {

@@ -4,7 +4,9 @@ import android.content.Intent
 import android.net.Uri
 import android.os.PowerManager
 import android.provider.Settings
+import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -38,6 +40,40 @@ fun SettingsScreen(onBack: () -> Unit) {
     var connecting by remember { mutableStateOf(false) }
     var connectError by remember { mutableStateOf("") }
     val scope = rememberCoroutineScope()
+    var allowlistText by remember(s.allowlist) { mutableStateOf(s.allowlist) }
+    var showScoped by remember { mutableStateOf(false) }
+    var showBackup by remember { mutableStateOf(false) }
+    var backupMode by remember { mutableStateOf("export") }
+    var backupPass by remember { mutableStateOf("") }
+    var backupUri by remember { mutableStateOf<Uri?>(null) }
+    var editWebhook by remember { mutableStateOf<WebhookTool?>(null) }
+    var editMcp by remember { mutableStateOf<McpServer?>(null) }
+    var editSchedule by remember { mutableStateOf<ScheduledTask?>(null) }
+
+    val exportBackupLauncher = rememberLauncherForActivityResult(
+        androidx.activity.result.contract.ActivityResultContracts.CreateDocument("application/octet-stream")
+    ) { uri ->
+        val pass = backupPass
+        if (uri != null && pass.isNotBlank()) {
+            scope.launch(Dispatchers.IO) {
+                val res = runCatching {
+                    val json = kotlinx.serialization.json.Json.encodeToString(PersistedState.serializer(), Store.state.value)
+                    val blob = BackupCrypto.encrypt(json, pass)
+                    context.contentResolver.openOutputStream(uri)?.use { it.write(blob.toByteArray()) }
+                }
+                withContext(Dispatchers.Main) {
+                    android.widget.Toast.makeText(context,
+                        if (res.isSuccess) "Encrypted backup saved" else "Backup failed", android.widget.Toast.LENGTH_SHORT).show()
+                }
+            }
+        }
+        backupPass = ""
+    }
+    val importLauncher = rememberLauncherForActivityResult(
+        androidx.activity.result.contract.ActivityResultContracts.OpenDocument()
+    ) { uri ->
+        if (uri != null) { backupUri = uri; backupMode = "import"; backupPass = ""; showBackup = true }
+    }
 
     Column(Modifier.fillMaxSize().imePadding().verticalScroll(rememberScrollState()).padding(horizontal = 16.dp)) {
         Spacer(Modifier.height(8.dp))
@@ -71,6 +107,14 @@ fun SettingsScreen(onBack: () -> Unit) {
                     Store.updateSettings { it.copy(haptics = v) }
                     if (v) haptic(HapticFeedbackType.LongPress)
                 })
+            }
+            Spacer(Modifier.height(10.dp))
+            SwitchRow("Material You colors", "Derive accent colors from your wallpaper (Android 12+)", s.materialYou) { v ->
+                Store.updateSettings { it.copy(materialYou = v) }
+            }
+            Spacer(Modifier.height(10.dp))
+            SwitchRow("Reduce motion", "Minimize animations for accessibility", s.reduceMotion) { v ->
+                Store.updateSettings { it.copy(reduceMotion = v) }
             }
         }
 
@@ -109,6 +153,97 @@ fun SettingsScreen(onBack: () -> Unit) {
                 Switch(checked = s.autoStartServer, onCheckedChange = { v ->
                     haptic(HapticFeedbackType.LongPress); Store.updateSettings { it.copy(autoStartServer = v) }
                 })
+            }
+            Spacer(Modifier.height(10.dp))
+            SwitchRow("Quota-aware routing", "Read provider rate-limit headers and skip exhausted keys before they 429", s.quotaAware) { v ->
+                Store.updateSettings { it.copy(quotaAware = v) }
+            }
+            Spacer(Modifier.height(10.dp))
+            SwitchRow("Discoverable on LAN (mDNS)", "Advertise as _modelbridge._tcp so tools can find this phone", s.mdns) { v ->
+                Store.updateSettings { it.copy(mdns = v) }
+            }
+            Spacer(Modifier.height(10.dp))
+            SwitchRow("Pause when phone is hot", "Hold requests during severe thermal throttling", s.thermalPause) { v ->
+                Store.updateSettings { it.copy(thermalPause = v) }
+            }
+            Spacer(Modifier.height(10.dp))
+            NumberSetting("Max parallel requests per key", s.concurrencyPerKey) { v ->
+                Store.updateSettings { it.copy(concurrencyPerKey = v.coerceIn(1, 8)) }
+            }
+            Spacer(Modifier.height(10.dp))
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text("Idle auto-stop (minutes, 0 = off)", fontSize = 13.sp, modifier = Modifier.weight(1f))
+                var idleText by remember(s.idleStopMinutes) { mutableStateOf(s.idleStopMinutes.toString()) }
+                OutlinedTextField(
+                    value = idleText,
+                    onValueChange = {
+                        idleText = it.filter(Char::isDigit).take(3)
+                        idleText.toIntOrNull()?.let { v -> Store.updateSettings { st -> st.copy(idleStopMinutes = v) } }
+                    },
+                    singleLine = true, shape = FieldShape,
+                    textStyle = MaterialTheme.typography.bodySmall, modifier = Modifier.width(90.dp)
+                )
+            }
+            Spacer(Modifier.height(10.dp))
+            MbField(allowlistText, { allowlistText = it }, "Client allowlist (IPs / CIDRs, empty = any)",
+                placeholder = "192.168.1.0/24, 192.168.1.50")
+            Spacer(Modifier.height(6.dp))
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text("Only these devices may call the hub. Leave empty to allow the whole LAN.",
+                    fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.weight(1f))
+                TextButton(onClick = {
+                    Store.updateSettings { it.copy(allowlist = allowlistText.trim()) }
+                    android.widget.Toast.makeText(context, "Allowlist saved", android.widget.Toast.LENGTH_SHORT).show()
+                }) { Text("Apply", fontSize = 12.sp) }
+            }
+            Spacer(Modifier.height(10.dp))
+            Text("Scoped secondary keys", fontSize = 14.sp, fontWeight = FontWeight.Medium)
+            Text("Extra local keys limited to specific profiles — e.g. a key that can only use free keys.",
+                fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            s.scopedKeys.forEach { sk ->
+                Row(Modifier.fillMaxWidth().padding(vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f)) {
+                        Text(sk.label.ifBlank { "Scoped key" }, fontSize = 13.sp, fontWeight = FontWeight.Medium)
+                        Text(sk.token.take(10) + "… · " + (if (sk.profileIds.isEmpty()) "all profiles" else "${sk.profileIds.size} profile(s)"),
+                            fontSize = 10.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                    IconButton(onClick = { Store.updateSettings { it.copy(scopedKeys = it.scopedKeys.filterNot { k -> k.id == sk.id }) } }) {
+                        Icon(Icons.Rounded.Delete, "Remove", Modifier.size(16.dp), tint = MaterialTheme.colorScheme.error)
+                    }
+                }
+            }
+            OutlinedButton(onClick = { showScoped = true }, shape = RoundedCornerShape(12.dp), modifier = Modifier.fillMaxWidth()) {
+                Icon(Icons.Rounded.Add, null, Modifier.size(16.dp))
+                Spacer(Modifier.width(8.dp))
+                Text("Add scoped key", fontSize = 13.sp)
+            }
+        }
+
+        Spacer(Modifier.height(14.dp))
+        SectionHeader("Security & backup")
+        MbCard {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Icon(Icons.Rounded.Lock, null, Modifier.size(18.dp), tint = Accent.green)
+                Spacer(Modifier.width(8.dp))
+                Text("Secrets encrypted at rest", fontSize = 14.sp, fontWeight = FontWeight.Medium, modifier = Modifier.weight(1f))
+            }
+            Text("API keys and tokens are sealed with an Android Keystore key that never leaves this phone. " +
+                "Backups are additionally encrypted with your passphrase.",
+                fontSize = 11.sp, lineHeight = 14.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Spacer(Modifier.height(10.dp))
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedButton(onClick = { backupMode = "export"; backupPass = ""; showBackup = true },
+                    shape = RoundedCornerShape(12.dp), modifier = Modifier.weight(1f)) {
+                    Icon(Icons.Rounded.Upload, null, Modifier.size(15.dp))
+                    Spacer(Modifier.width(6.dp))
+                    Text("Export backup", fontSize = 12.sp, maxLines = 1)
+                }
+                OutlinedButton(onClick = { backupMode = "import"; backupPass = ""; importLauncher.launch(arrayOf("*/*")) },
+                    shape = RoundedCornerShape(12.dp), modifier = Modifier.weight(1f)) {
+                    Icon(Icons.Rounded.Download, null, Modifier.size(15.dp))
+                    Spacer(Modifier.width(6.dp))
+                    Text("Restore", fontSize = 12.sp, maxLines = 1)
+                }
             }
         }
 
@@ -231,6 +366,78 @@ fun SettingsScreen(onBack: () -> Unit) {
                     ) { Text("$n", fontSize = 13.sp) }
                 }
             }
+            Spacer(Modifier.height(10.dp))
+            SwitchRow("Keep agent runs in background", "Foreground service keeps long tasks alive with the screen off", s.agentBackground) { v ->
+                Store.updateSettings { it.copy(agentBackground = v) }
+            }
+            Spacer(Modifier.height(12.dp))
+            Text("Custom webhook tools", fontSize = 14.sp, fontWeight = FontWeight.Medium)
+            Text("Expose your own endpoints as agent tools (webhook_<name>).", fontSize = 11.sp,
+                color = MaterialTheme.colorScheme.onSurfaceVariant)
+            s.webhooks.forEach { w ->
+                Row(Modifier.fillMaxWidth().padding(vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f)) {
+                        Text("webhook_${w.name}", fontSize = 12.sp, fontWeight = FontWeight.Medium)
+                        Text(w.url, fontSize = 10.sp, maxLines = 1, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                    IconButton(onClick = { editWebhook = w }) { Icon(Icons.Rounded.Edit, "Edit", Modifier.size(15.dp)) }
+                    IconButton(onClick = { Store.updateSettings { it.copy(webhooks = it.webhooks.filterNot { k -> k.id == w.id }) } }) {
+                        Icon(Icons.Rounded.Delete, "Remove", Modifier.size(15.dp), tint = MaterialTheme.colorScheme.error)
+                    }
+                }
+            }
+            OutlinedButton(onClick = { editWebhook = WebhookTool() }, shape = RoundedCornerShape(12.dp), modifier = Modifier.fillMaxWidth()) {
+                Icon(Icons.Rounded.Add, null, Modifier.size(16.dp)); Spacer(Modifier.width(8.dp)); Text("Add webhook tool", fontSize = 13.sp)
+            }
+            Spacer(Modifier.height(12.dp))
+            Text("MCP servers", fontSize = 14.sp, fontWeight = FontWeight.Medium)
+            Text("Connect external MCP tool servers (streamable HTTP). Their tools appear in the agent automatically.",
+                fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            s.mcpServers.forEach { m ->
+                Row(Modifier.fillMaxWidth().padding(vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f)) {
+                        Text(m.name, fontSize = 12.sp, fontWeight = FontWeight.Medium)
+                        Text(m.url, fontSize = 10.sp, maxLines = 1, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                    IconButton(onClick = { editMcp = m }) { Icon(Icons.Rounded.Edit, "Edit", Modifier.size(15.dp)) }
+                    IconButton(onClick = { Store.updateSettings { it.copy(mcpServers = it.mcpServers.filterNot { k -> k.id == m.id }) } }) {
+                        Icon(Icons.Rounded.Delete, "Remove", Modifier.size(15.dp), tint = MaterialTheme.colorScheme.error)
+                    }
+                }
+            }
+            OutlinedButton(onClick = { editMcp = McpServer() }, shape = RoundedCornerShape(12.dp), modifier = Modifier.fillMaxWidth()) {
+                Icon(Icons.Rounded.Add, null, Modifier.size(16.dp)); Spacer(Modifier.width(8.dp)); Text("Add MCP server", fontSize = 13.sp)
+            }
+            Spacer(Modifier.height(12.dp))
+            Text("Scheduled tasks", fontSize = 14.sp, fontWeight = FontWeight.Medium)
+            Text("Run an agent prompt automatically (e.g. a daily research brief).", fontSize = 11.sp,
+                color = MaterialTheme.colorScheme.onSurfaceVariant)
+            s.schedules.forEach { t ->
+                Row(Modifier.fillMaxWidth().padding(vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f)) {
+                        Text(t.name, fontSize = 12.sp, fontWeight = FontWeight.Medium)
+                        Text(if (t.kind == "daily") "Daily %02d:%02d".format(t.hour, t.minute) else "Every ${t.intervalHours}h",
+                            fontSize = 10.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                    IconButton(onClick = { Scheduler.runNow(context, t.id) }) { Icon(Icons.Rounded.PlayArrow, "Run now", Modifier.size(16.dp)) }
+                    IconButton(onClick = { editSchedule = t }) { Icon(Icons.Rounded.Edit, "Edit", Modifier.size(15.dp)) }
+                    IconButton(onClick = {
+                        Store.updateSettings { it.copy(schedules = it.schedules.filterNot { k -> k.id == t.id }) }
+                        Scheduler.sync(context)
+                    }) { Icon(Icons.Rounded.Delete, "Remove", Modifier.size(15.dp), tint = MaterialTheme.colorScheme.error) }
+                }
+            }
+            OutlinedButton(onClick = { editSchedule = ScheduledTask() }, shape = RoundedCornerShape(12.dp), modifier = Modifier.fillMaxWidth()) {
+                Icon(Icons.Rounded.Add, null, Modifier.size(16.dp)); Spacer(Modifier.width(8.dp)); Text("Add scheduled task", fontSize = 13.sp)
+            }
+        }
+
+        Spacer(Modifier.height(14.dp))
+        SectionHeader("Diagnostics")
+        MbCard {
+            SwitchRow("Jank diagnostics", "Collect frame-timing stats (shown in About)", s.jankDiagnostics) { v ->
+                Store.updateSettings { it.copy(jankDiagnostics = v) }
+            }
         }
 
         Spacer(Modifier.height(14.dp))
@@ -276,6 +483,224 @@ fun SettingsScreen(onBack: () -> Unit) {
             },
             dismissButton = { TextButton(onClick = { confirmRegen = false }) { Text("Cancel") } }
         )
+    }
+
+    // ---- backup passphrase ----
+    if (showBackup) {
+        AlertDialog(
+            onDismissRequest = { showBackup = false },
+            modifier = Modifier.imePadding(),
+            properties = androidx.compose.ui.window.DialogProperties(decorFitsSystemWindows = false),
+            title = { Text(if (backupMode == "export") "Encrypt backup" else "Restore backup") },
+            text = {
+                Column {
+                    Text(if (backupMode == "export") "Choose a passphrase. You will need it to restore on any phone."
+                    else "Enter the passphrase used when this backup was created.",
+                        fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Spacer(Modifier.height(8.dp))
+                    MbField(backupPass, { backupPass = it }, "Passphrase",
+                        visualTransformation = androidx.compose.ui.text.input.PasswordVisualTransformation())
+                }
+            },
+            confirmButton = {
+                TextButton(enabled = backupPass.isNotBlank(), onClick = {
+                    showBackup = false
+                    if (backupMode == "export") {
+                        exportBackupLauncher.launch("modelbridge-backup.mbbk")
+                    } else {
+                        val uri = backupUri ?: return@TextButton
+                        val pass = backupPass
+                        scope.launch(Dispatchers.IO) {
+                            val res = runCatching {
+                                val blob = context.contentResolver.openInputStream(uri)?.bufferedReader()?.use { it.readText() }
+                                    ?: error("Cannot read file")
+                                val json = BackupCrypto.decrypt(blob, pass)
+                                kotlinx.serialization.json.Json { ignoreUnknownKeys = true }
+                                    .decodeFromString(PersistedState.serializer(), json)
+                            }
+                            withContext(Dispatchers.Main) {
+                                res.onSuccess {
+                                    Store.restore(it)
+                                    Scheduler.sync(context)
+                                    android.widget.Toast.makeText(context, "Backup restored", android.widget.Toast.LENGTH_SHORT).show()
+                                }.onFailure { e ->
+                                    android.widget.Toast.makeText(context, "Restore failed: ${e.message}", android.widget.Toast.LENGTH_LONG).show()
+                                }
+                            }
+                        }
+                        backupPass = ""
+                    }
+                }) { Text(if (backupMode == "export") "Continue" else "Restore") }
+            },
+            dismissButton = { TextButton(onClick = { showBackup = false; backupPass = "" }) { Text("Cancel") } }
+        )
+    }
+
+    // ---- scoped key ----
+    if (showScoped) {
+        var label by remember { mutableStateOf("") }
+        var selected by remember { mutableStateOf(setOf<String>()) }
+        AlertDialog(
+            onDismissRequest = { showScoped = false },
+            modifier = Modifier.imePadding(),
+            properties = androidx.compose.ui.window.DialogProperties(decorFitsSystemWindows = false),
+            title = { Text("New scoped key") },
+            text = {
+                Column(Modifier.heightIn(max = 320.dp).verticalScroll(rememberScrollState())) {
+                    MbField(label, { label = it }, "Label", placeholder = "e.g. Free keys only")
+                    Spacer(Modifier.height(8.dp))
+                    Text("Allowed profiles (none = all)", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    state.profiles.forEach { p ->
+                        Row(Modifier.fillMaxWidth().clickable {
+                            selected = if (p.id in selected) selected - p.id else selected + p.id
+                        }.padding(vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                            Checkbox(checked = p.id in selected, onCheckedChange = {
+                                selected = if (p.id in selected) selected - p.id else selected + p.id
+                            })
+                            Text(p.name, fontSize = 13.sp)
+                        }
+                    }
+                    if (state.profiles.isEmpty()) Text("No profiles yet — the key will allow all profiles.", fontSize = 11.sp,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    Store.updateSettings { it.copy(scopedKeys = it.scopedKeys + ScopedKey(label = label.trim(), profileIds = selected.toList())) }
+                    showScoped = false
+                }) { Text("Create") }
+            },
+            dismissButton = { TextButton(onClick = { showScoped = false }) { Text("Cancel") } }
+        )
+    }
+
+    // ---- webhook editor ----
+    editWebhook?.let { w ->
+        var name by remember(w.id) { mutableStateOf(w.name) }
+        var url by remember(w.id) { mutableStateOf(w.url) }
+        var method by remember(w.id) { mutableStateOf(w.method) }
+        var desc by remember(w.id) { mutableStateOf(w.description) }
+        var headers by remember(w.id) { mutableStateOf(w.headersJson) }
+        AlertDialog(
+            onDismissRequest = { editWebhook = null },
+            modifier = Modifier.imePadding(),
+            properties = androidx.compose.ui.window.DialogProperties(decorFitsSystemWindows = false),
+            title = { Text("Webhook tool") },
+            text = {
+                Column(Modifier.heightIn(max = 340.dp).verticalScroll(rememberScrollState())) {
+                    MbField(name, { name = it.filter { c -> c.isLetterOrDigit() || c == '_' } }, "Tool name (snake_case)")
+                    Spacer(Modifier.height(6.dp))
+                    MbField(url, { url = it }, "URL", placeholder = "https://…")
+                    Spacer(Modifier.height(6.dp))
+                    MbField(method, { method = it.uppercase() }, "Method (POST/GET)")
+                    Spacer(Modifier.height(6.dp))
+                    MbField(desc, { desc = it }, "Description for the agent", singleLine = false)
+                    Spacer(Modifier.height(6.dp))
+                    MbField(headers, { headers = it }, "Headers JSON", placeholder = "{\"Authorization\":\"Bearer …\"}")
+                }
+            },
+            confirmButton = {
+                TextButton(enabled = name.isNotBlank() && url.isNotBlank(), onClick = {
+                    val updated = w.copy(name = name, url = url, method = method.ifBlank { "POST" }, description = desc, headersJson = headers.ifBlank { "{}" })
+                    Store.updateSettings { it.copy(webhooks = it.webhooks.filterNot { k -> k.id == w.id } + updated) }
+                    editWebhook = null
+                }) { Text("Save") }
+            },
+            dismissButton = { TextButton(onClick = { editWebhook = null }) { Text("Cancel") } }
+        )
+    }
+
+    // ---- MCP editor ----
+    editMcp?.let { m ->
+        var name by remember(m.id) { mutableStateOf(m.name) }
+        var url by remember(m.id) { mutableStateOf(m.url) }
+        var token by remember(m.id) { mutableStateOf(m.token) }
+        AlertDialog(
+            onDismissRequest = { editMcp = null },
+            modifier = Modifier.imePadding(),
+            properties = androidx.compose.ui.window.DialogProperties(decorFitsSystemWindows = false),
+            title = { Text("MCP server") },
+            text = {
+                Column {
+                    MbField(name, { name = it.filter { c -> c.isLetterOrDigit() || c == '_' } }, "Name")
+                    Spacer(Modifier.height(6.dp))
+                    MbField(url, { url = it }, "Streamable HTTP endpoint", placeholder = "https://…/mcp")
+                    Spacer(Modifier.height(6.dp))
+                    MbField(token, { token = it }, "Bearer token (optional)",
+                        visualTransformation = androidx.compose.ui.text.input.PasswordVisualTransformation())
+                }
+            },
+            confirmButton = {
+                TextButton(enabled = name.isNotBlank() && url.isNotBlank(), onClick = {
+                    val updated = m.copy(name = name, url = url, token = token)
+                    Store.updateSettings { it.copy(mcpServers = it.mcpServers.filterNot { k -> k.id == m.id } + updated) }
+                    editMcp = null
+                }) { Text("Save") }
+            },
+            dismissButton = { TextButton(onClick = { editMcp = null }) { Text("Cancel") } }
+        )
+    }
+
+    // ---- schedule editor ----
+    editSchedule?.let { t ->
+        var name by remember(t.id) { mutableStateOf(t.name) }
+        var prompt by remember(t.id) { mutableStateOf(t.prompt) }
+        var kind by remember(t.id) { mutableStateOf(t.kind) }
+        var hour by remember(t.id) { mutableStateOf(t.hour.toString()) }
+        var minute by remember(t.id) { mutableStateOf(t.minute.toString()) }
+        var interval by remember(t.id) { mutableStateOf(t.intervalHours.toString()) }
+        AlertDialog(
+            onDismissRequest = { editSchedule = null },
+            modifier = Modifier.imePadding(),
+            properties = androidx.compose.ui.window.DialogProperties(decorFitsSystemWindows = false),
+            title = { Text("Scheduled task") },
+            text = {
+                Column(Modifier.heightIn(max = 340.dp).verticalScroll(rememberScrollState())) {
+                    MbField(name, { name = it }, "Name")
+                    Spacer(Modifier.height(6.dp))
+                    MbField(prompt, { prompt = it }, "Agent prompt", singleLine = false, modifier = Modifier.heightIn(min = 90.dp))
+                    Spacer(Modifier.height(8.dp))
+                    SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth()) {
+                        listOf("daily" to "Daily", "interval" to "Interval").forEachIndexed { i, (id, label) ->
+                            SegmentedButton(selected = kind == id, onClick = { kind = id },
+                                shape = SegmentedButtonDefaults.itemShape(i, 2)) { Text(label, fontSize = 12.sp) }
+                        }
+                    }
+                    Spacer(Modifier.height(8.dp))
+                    if (kind == "daily") {
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            MbField(hour, { hour = it.filter(Char::isDigit).take(2) }, "Hour", modifier = Modifier.weight(1f))
+                            MbField(minute, { minute = it.filter(Char::isDigit).take(2) }, "Minute", modifier = Modifier.weight(1f))
+                        }
+                    } else {
+                        MbField(interval, { interval = it.filter(Char::isDigit).take(2) }, "Every N hours")
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(enabled = name.isNotBlank() && prompt.isNotBlank(), onClick = {
+                    val updated = t.copy(name = name, prompt = prompt, kind = kind,
+                        hour = hour.toIntOrNull()?.coerceIn(0, 23) ?: 8,
+                        minute = minute.toIntOrNull()?.coerceIn(0, 59) ?: 0,
+                        intervalHours = interval.toIntOrNull()?.coerceIn(1, 24) ?: 6)
+                    Store.updateSettings { it.copy(schedules = it.schedules.filterNot { k -> k.id == t.id } + updated) }
+                    Scheduler.sync(context)
+                    editSchedule = null
+                }) { Text("Save") }
+            },
+            dismissButton = { TextButton(onClick = { editSchedule = null }) { Text("Cancel") } }
+        )
+    }
+}
+
+@Composable
+private fun SwitchRow(label: String, sub: String, checked: Boolean, onChange: (Boolean) -> Unit) {
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        Column(Modifier.weight(1f)) {
+            Text(label, fontSize = 14.sp, fontWeight = FontWeight.Medium)
+            Text(sub, fontSize = 11.sp, lineHeight = 14.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+        Switch(checked = checked, onCheckedChange = onChange)
     }
 }
 

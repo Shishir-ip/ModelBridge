@@ -4,7 +4,9 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.*
 import androidx.compose.material3.*
@@ -40,6 +42,7 @@ fun ActivityScreen() {
     val state by Store.state.collectAsState()
     val haptic = mbHaptic()
     var filter by remember { mutableStateOf<LogType?>(null) }
+    var showStats by remember { mutableStateOf(false) }
     val timeFmt = remember { SimpleDateFormat("HH:mm:ss", Locale.getDefault()) }
     val logs = if (filter == null) state.logs else state.logs.filter { it.type == filter }
     val now = System.currentTimeMillis()
@@ -64,9 +67,13 @@ fun ActivityScreen() {
             FilterChip(selected = filter == LogType.SUCCESS, onClick = { filter = LogType.SUCCESS }, label = { Text("Success", fontSize = 12.sp) })
             FilterChip(selected = filter == LogType.SWITCH, onClick = { filter = LogType.SWITCH }, label = { Text("Switched", fontSize = 12.sp) })
             FilterChip(selected = filter == LogType.ERROR, onClick = { filter = LogType.ERROR }, label = { Text("Errors", fontSize = 12.sp) })
+            FilterChip(selected = showStats, onClick = { showStats = !showStats }, label = { Text("Analytics", fontSize = 12.sp) })
         }
         Spacer(Modifier.height(10.dp))
 
+        if (showStats) {
+            AnalyticsPanel(state)
+        } else {
         // cooling keys strip
         val cooling = state.keys.filter { it.enabled && it.cooldownUntil > now }
         if (cooling.isNotEmpty()) {
@@ -118,5 +125,66 @@ fun ActivityScreen() {
                 }
             }
         }
+        }
+    }
+}
+
+@Composable
+private fun AnalyticsPanel(state: PersistedState) {
+    val stats = remember(state.keys, state.logs) { Analytics.perKey(state) }
+    val days = remember(state.logs) { Analytics.perDay(state) }
+    val (req, failovers, rate) = Analytics.totals(state)
+    Column(Modifier.fillMaxSize().verticalScroll(androidx.compose.foundation.rememberScrollState())) {
+        MbCard {
+            Text("Totals", fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+            Spacer(Modifier.height(6.dp))
+            Row(horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+                Column { Text("$req", fontSize = 18.sp, fontWeight = FontWeight.Bold); Text("requests", fontSize = 10.sp, color = MaterialTheme.colorScheme.onSurfaceVariant) }
+                Column { Text("$failovers", fontSize = 18.sp, fontWeight = FontWeight.Bold, color = Accent.blue); Text("failovers", fontSize = 10.sp, color = MaterialTheme.colorScheme.onSurfaceVariant) }
+                Column { Text("${(rate * 100).toInt()}%", fontSize = 18.sp, fontWeight = FontWeight.Bold, color = Accent.green); Text("success", fontSize = 10.sp, color = MaterialTheme.colorScheme.onSurfaceVariant) }
+            }
+        }
+        Spacer(Modifier.height(10.dp))
+        MbCard {
+            Text("Last 7 days", fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+            Spacer(Modifier.height(8.dp))
+            val max = (days.maxOfOrNull { it.requests } ?: 0L).coerceAtLeast(1)
+            Row(Modifier.fillMaxWidth().height(70.dp), horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.Bottom) {
+                days.forEach { d ->
+                    Column(Modifier.weight(1f), horizontalAlignment = Alignment.CenterHorizontally) {
+                        Box(Modifier.fillMaxWidth().height((54 * d.requests / max).toInt().coerceAtLeast(2).dp)
+                            .background(Accent.blue, androidx.compose.foundation.shape.RoundedCornerShape(4.dp)))
+                        Spacer(Modifier.height(3.dp))
+                        Text(d.day.takeLast(2), fontSize = 9.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                }
+            }
+        }
+        Spacer(Modifier.height(10.dp))
+        MbCard {
+            Text("Per key", fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+            Spacer(Modifier.height(6.dp))
+            if (stats.isEmpty()) Text("No keys yet.", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            stats.forEach { k ->
+                Column(Modifier.fillMaxWidth().padding(vertical = 6.dp)) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text(k.label, fontSize = 13.sp, fontWeight = FontWeight.Medium, modifier = Modifier.weight(1f), maxLines = 1)
+                        Text("${k.requests} req", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                    Spacer(Modifier.height(3.dp))
+                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Text("${(k.successRate * 100).toInt()}% ok", fontSize = 10.sp, color = Accent.green)
+                        Text("${k.avgLatencyMs}ms avg", fontSize = 10.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        Text("${k.tokensIn + k.tokensOut} tok", fontSize = 10.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        Text("${k.switches} sw", fontSize = 10.sp, color = Accent.amber)
+                    }
+                    Spacer(Modifier.height(4.dp))
+                    Box(Modifier.fillMaxWidth().height(4.dp).background(MaterialTheme.colorScheme.surfaceVariant, CircleShape)) {
+                        Box(Modifier.fillMaxWidth(k.successRate.toFloat().coerceIn(0f, 1f)).height(4.dp).background(Accent.green, CircleShape))
+                    }
+                }
+            }
+        }
+        Spacer(Modifier.height(24.dp))
     }
 }

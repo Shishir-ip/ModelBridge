@@ -43,7 +43,7 @@ When a key hits a rate limit or fails, ModelBridge **puts it on a temporary cool
 |:---:|:---:|:---:|:---:|:---:|:---:|
 | <img src="docs/screenshots/home.png" width="160"/> | <img src="docs/screenshots/chat.png" width="160"/> | <img src="docs/screenshots/agent.png" width="160"/> | <img src="docs/screenshots/keys.png" width="160"/> | <img src="docs/screenshots/profiles.png" width="160"/> | <img src="docs/screenshots/activity.png" width="160"/> |
 
-Clean black & white Material 3 design · light / dark / auto theme · smooth animations & haptics.
+Clean black & white Material 3 design with the Inter type system · light / dark / auto + optional Material You accent · spring animations, haptics & reduce-motion option · tablet two-pane layout · predictive back · splash screen · incremental streaming render for buttery token flow.
 
 ## Features
 
@@ -65,6 +65,15 @@ Clean black & white Material 3 design · light / dark / auto theme · smooth ani
 - **Quick Settings tile** — toggle the local server straight from the notification shade, no need to open the app
 - **In-app updates** — checks GitHub releases, shows what's new, downloads with progress and installs
 - **Crash-safe storage** — every save keeps a local backup; if a save ever becomes unreadable, ModelBridge restores the backup instead of wiping your data, preserves the damaged file for recovery, and re-lists orphaned agent workspaces. Chat images are stored on disk so the state file stays small
+- **Encrypted secrets & backup** — API keys and the GitHub token are encrypted at rest with an Android Keystore–backed AES-GCM key; one-tap encrypted **backup & restore** of everything (keys, profiles, chats, settings) to a file you keep
+- **Capability & quota-aware routing** — vision requests go only to vision-capable keys, image requests to image keys; remaining-quota headers are read so routing avoids keys that are about to hit limits
+- **Usage analytics** — per-key requests, success rate, latency and token estimates in the Activity tab
+- **QR + IDE setup snippets** — Home shows a QR with URL + key and ready-made config snippets for Cursor, Cline, Continue and Claude Code
+- **mDNS discovery** — the server advertises itself on the LAN (`_modelbridge._tcp`) so tools can find the phone without typing an IP
+- **Server hardening** — client IP allowlist, scoped secondary local keys (restricted to chosen profiles), per-key concurrency guard, optional idle auto-stop
+- **API playground** — send a test request to your own server in-app and inspect the raw response
+- **Android integration** — share-sheet target (share text/images/links straight into Chat or Agent), home-screen server widget, app shortcuts, actionable notifications (key exhausted / build finished), quick-capture QS tile
+- **TTS** — read replies aloud with the system voice
 - **Test button** — verify any key + model straight from the vault
 
 ## Setup (2 minutes)
@@ -83,8 +92,10 @@ The **Chat** tab is a full AI chat client powered by the same key vault:
 - **Auto mode (default)** — uses all enabled keys with real-time failover. When a key hits its limit mid-task, the request continues on the next key — even across providers — and the answer keeps streaming.
 - **Exact key mode** — pin a chat to one specific key/provider from the chip under the title.
 - **Projects & sessions** — group chats into projects, rename, move, delete. Every session is saved on-device; close the app and resume exactly where you left off.
-- **Rich answers** — Markdown, highlighted code blocks with copy buttons, LaTeX math, tables, and a **Run** button on HTML blocks that opens a live interactive preview.
-- **Per-chat system prompt**, stop mid-stream, and a live "which key is answering" indicator. Copy and **regenerate** are small icon buttons under each reply (ChatGPT-style).
+- **Rich answers** — Markdown, highlighted code blocks with copy buttons, LaTeX math, tables, **Mermaid diagrams**, and a **Run** button on HTML blocks that opens a live interactive preview.
+- **Per-chat system prompt**, stop mid-stream, and a live "which key is answering" indicator. Copy, **regenerate** and **read aloud (TTS)** are small icon buttons under each reply (ChatGPT-style).
+- **Edit & branch** — edit a sent prompt and resend to create a new branch; switch between branches of a conversation.
+- **Export & search** — export any conversation as Markdown, and search across all your sessions.
 - **Image generation** — ask *"generate an image of a cat on a boat"*, pick **+ → Create image**, or pin an image model (e.g. `gemini-2.5-flash-image`). The picture is generated with your image-capable keys (Gemini free tier works), shown inline, and can be regenerated. Attach a photo first to edit it instead.
 - **Attachments** — the **+** button adds images (sent to vision-capable models) or text-based files (inlined into the prompt). Up to 4 per message.
 - **Voice typing** — tap the mic, speak, then **stop** to insert the text or **send** to fire it straight into the chat. Uses the same mechanism as [OmniScribe](https://github.com/Shishir-ip/OmniScribe): an anonymous ChatGPT transcribe session — any language, no API key. If that unofficial endpoint is unavailable, ModelBridge can fall back to Whisper on your Groq / OpenAI / Mistral keys (Settings → Voice typing).
@@ -93,7 +104,7 @@ The **Chat** tab is a full AI chat client powered by the same key vault:
 
 The **Agent** tab works like Codex / Claude Code: you give it a task in plain language and it autonomously plans, acts, and delivers — using your key vault with the same zero-interruption failover.
 
-- **Tool loop** — the agent calls real tools step by step: `set_plan`, `web_search`, `web_fetch`, `write_file`, `edit_file`, `read_file`, `list_files`, `delete_file`, `make_pdf`, `make_docx`, `make_pptx`, `fetch_image`, `generate_image`, `github_build`, `github_release`. Every call shows as an expandable card with its arguments and result, plus a live plan checklist. Generated/downloaded images preview inline.
+- **Tool loop** — the agent calls real tools step by step: `set_plan`, `web_search`, `web_fetch`, `write_file`, `edit_file`, `read_file`, `list_files`, `delete_file`, `make_pdf`, `make_docx`, `make_pptx`, `make_xlsx`, `make_csv`, `make_epub`, `fetch_image`, `generate_image`, `run_js`, `search_workspace`, `github_build`, `github_release`, `github_pages`, plus your own **MCP servers** and **custom webhook tools**. Every call shows as an expandable card with its arguments and result, plus a live plan checklist. Generated/downloaded images preview inline.
 - **Same composer as Chat** — **+** attachments (photos go to vision models *and* into the workspace; text files are copied in for `read_file`/`edit_file`), mic with the live visualizer, and copy/regenerate icons under replies.
 - **Web research** — `web_search` (DuckDuckGo, no key needed) and `web_fetch` (readable text extraction) run as background HTTP calls; no browser pops up.
 - **Real files on your phone** — projects are created/edited in a workspace you can browse in-app (syntax-highlighted viewer with image preview), export per-file or as a **whole-project ZIP**, or share. Any text-based type works: code, CSV, JSON, SVG, HTML, YAML, SQL, scripts…
@@ -104,11 +115,19 @@ The **Agent** tab works like Codex / Claude Code: you give it a task in plain la
 - **Reliable cloud pipeline** — the CI workflow is fully managed by ModelBridge (agent-written workflows are ignored): it uses the runner's preinstalled Android SDK instead of the broken `setup-android` action, accepts SDK licenses so Gradle auto-fetches anything missing, retries environment failures once automatically, and returns GitHub's real compiler error annotations so the agent can fix code errors itself instead of guessing.
 - **One prompt → app → release → install** — `github_release` publishes a GitHub Release on the built repo, attaches the APK as a download asset, and can make the repo public so the link works without login. The agent finishes with the release page link, a direct APK download link, and the Install card — no manual git commands or website clicks needed.
 - **Key rotation mid-task** — if a key hits its rate limit while the agent is thinking or writing, it switches to the next key (even cross-provider) and keeps going. The answer badge shows which key responded and how many switches happened.
+- **Spreadsheets & e-books** — `make_xlsx` / `make_csv` produce real Excel-compatible workbooks; `make_epub` produces valid EPUB 3 e-books. The office suite (PDF, DOCX, PPTX, XLSX, EPUB) is complete, all generated on-device.
+- **Checkpoints & undo** — every file edit snapshots the workspace; open **⋮ → Checkpoints / undo** to review diffs and roll back any change.
+- **Runs JavaScript** — `run_js` executes code in a sandboxed WebView so the agent can actually test logic it writes, not just write it.
+- **Project memory & search** — a per-workspace `AGENTS.md` memory file is read every run so the agent remembers your stack and conventions; `search_workspace` gives it keyword search across all project files.
+- **MCP & webhook tools** — connect external MCP servers (Settings → Agent) and the agent discovers and calls their tools; define custom webhook tools (name + URL + schema) to orchestrate your own scripts/APIs.
+- **Scheduled tasks** — "every morning at 8, research AI news and make a PDF brief": create recurring agent tasks in Settings; they run via WorkManager even when the app is closed.
+- **Background execution** — long agent runs continue in a foreground service with a progress notification, surviving screen-off; context compaction keeps multi-hour tasks inside the model's context window.
+- **One-tap web deploy** — `github_pages` publishes an HTML project to GitHub Pages and returns the public URL.
 
 | Task | Needs GitHub? |
 |---|---|
-| Documents (PDF/DOCX/PPTX/TXT/MD), images, web projects, research, file editing | No |
-| Compiling a signed Android APK | Yes (one-time token) |
+| Documents (PDF/DOCX/PPTX/XLSX/CSV/EPUB/TXT/MD), images, web projects, research, file editing, JS execution | No |
+| Compiling a signed Android APK, releases, GitHub Pages deploy | Yes (one-time token) |
 
 ## Use it in your IDE
 

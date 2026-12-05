@@ -82,7 +82,11 @@ data class ApiKeyEntry(
     val failCount: Long = 0,
     val lastUsed: Long = 0,
     val cooldownUntil: Long = 0,
-    val cooldownReason: String = ""
+    val cooldownReason: String = "",
+    // v1.6: capability override ("" = auto-detect from provider+model) and live quota info
+    val caps: String = "",
+    val quotaRemaining: Long = -1,
+    val quotaResetAt: Long = 0
 ) {
     fun preset() = Providers.byId(providerId)
     fun effectiveBaseUrl(): String =
@@ -103,7 +107,8 @@ data class Profile(
     val name: String = "",
     val exposedModel: String = "",
     val keyIds: List<String> = emptyList(),
-    val enabled: Boolean = true
+    val enabled: Boolean = true,
+    val modelOverrides: Map<String, String> = emptyMap()   // keyId -> model code substitution
 )
 
 @Serializable
@@ -122,7 +127,61 @@ data class AppSettings(
     val githubToken: String = "",           // PAT for agent cloud builds (repo + workflow scopes)
     val githubUser: String = "",            // connected account login (empty = not connected)
     val githubName: String = "",            // connected account display name
-    val agentMaxTurns: Int = 30
+    val agentMaxTurns: Int = 30,
+    // ---- v1.6 ----
+    val materialYou: Boolean = false,
+    val reduceMotion: Boolean = false,
+    val idleStopMinutes: Int = 0,          // 0 = never auto-stop
+    val thermalPause: Boolean = true,
+    val allowlist: String = "",            // comma-separated IPs / CIDRs; empty = any LAN client
+    val scopedKeys: List<ScopedKey> = emptyList(),
+    val concurrencyPerKey: Int = 2,
+    val quotaAware: Boolean = true,
+    val mdns: Boolean = true,
+    val agentBackground: Boolean = true,
+    val webhooks: List<WebhookTool> = emptyList(),
+    val mcpServers: List<McpServer> = emptyList(),
+    val schedules: List<ScheduledTask> = emptyList(),
+    val jankDiagnostics: Boolean = false
+)
+
+@Serializable
+data class ScopedKey(
+    val id: String = UUID.randomUUID().toString(),
+    val label: String = "",
+    val token: String = "mb-" + UUID.randomUUID().toString().replace("-", "").take(24),
+    val profileIds: List<String> = emptyList()   // empty = all profiles
+)
+
+@Serializable
+data class WebhookTool(
+    val id: String = UUID.randomUUID().toString(),
+    val name: String = "",                 // snake_case tool name exposed to the agent
+    val url: String = "",
+    val method: String = "POST",
+    val headersJson: String = "{}",
+    val description: String = ""           // tells the agent when/how to call it
+)
+
+@Serializable
+data class McpServer(
+    val id: String = UUID.randomUUID().toString(),
+    val name: String = "",
+    val url: String = "",                  // streamable-HTTP MCP endpoint
+    val token: String = ""
+)
+
+@Serializable
+data class ScheduledTask(
+    val id: String = UUID.randomUUID().toString(),
+    val name: String = "",
+    val prompt: String = "",
+    val kind: String = "daily",            // daily | interval
+    val hour: Int = 8,
+    val minute: Int = 0,
+    val intervalHours: Int = 6,
+    val enabled: Boolean = true,
+    val lastRun: Long = 0
 )
 
 enum class LogType { SUCCESS, SWITCH, ERROR, INFO }
@@ -135,7 +194,9 @@ data class LogEntry(
     val provider: String = "",
     val model: String = "",
     val message: String = "",
-    val latencyMs: Long = 0
+    val latencyMs: Long = 0,
+    val tokensIn: Long = 0,
+    val tokensOut: Long = 0
 )
 
 // ---------------- Chat ----------------
@@ -174,7 +235,18 @@ data class ChatSession(
     val systemPrompt: String = "",
     val messages: List<ChatMessage> = emptyList(),
     val createdAt: Long = System.currentTimeMillis(),
-    val updatedAt: Long = System.currentTimeMillis()
+    val updatedAt: Long = System.currentTimeMillis(),
+    val branches: List<BranchSnap> = emptyList()
+)
+
+/** A saved alternate tail of a conversation, created when a sent message is edited. */
+@Serializable
+data class BranchSnap(
+    val id: String = UUID.randomUUID().toString(),
+    val label: String = "",
+    val fromIndex: Int = 0,
+    val messages: List<ChatMessage> = emptyList(),
+    val createdAt: Long = System.currentTimeMillis()
 )
 
 @Serializable

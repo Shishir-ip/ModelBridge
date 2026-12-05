@@ -57,6 +57,11 @@ fun KeysScreen() {
                                         fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1)
                                     Text(entry.maskedKey(), fontSize = 11.sp, fontFamily = androidx.compose.ui.text.font.FontFamily.Monospace,
                                         color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                    Text(
+                                        Routing.capabilities(entry).joinToString(" · ") { it.name.lowercase() } +
+                                            (if (entry.quotaRemaining >= 0) " · quota ${entry.quotaRemaining}" else ""),
+                                        fontSize = 10.sp, color = Accent.cyan, maxLines = 1
+                                    )
                                 }
                                 Switch(checked = entry.enabled, onCheckedChange = {
                                     haptic(HapticFeedbackType.LongPress); Store.toggleKey(entry.id)

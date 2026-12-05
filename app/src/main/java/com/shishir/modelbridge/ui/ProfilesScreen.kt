@@ -105,6 +105,7 @@ fun ProfileEditorSheet(initial: Profile?, onDismiss: () -> Unit) {
     var name by remember { mutableStateOf(initial?.name ?: "") }
     var exposed by remember { mutableStateOf(initial?.exposedModel ?: "") }
     var selected by remember { mutableStateOf(initial?.keyIds ?: emptyList()) }
+    var overrides by remember { mutableStateOf(initial?.modelOverrides ?: emptyMap()) }
     var confirmDelete by remember { mutableStateOf(false) }
 
     ModalBottomSheet(onDismissRequest = onDismiss, containerColor = MaterialTheme.colorScheme.surface,
@@ -144,13 +145,23 @@ fun ProfileEditorSheet(initial: Profile?, onDismiss: () -> Unit) {
                         Text("#${selected.indexOf(k.id) + 1}", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = Accent.violet)
                     }
                 }
+                if (checked) {
+                    MbField(
+                        overrides[k.id] ?: "",
+                        { v -> overrides = if (v.isBlank()) overrides - k.id else overrides + (k.id to v) },
+                        "Model override for this key (optional)",
+                        placeholder = k.effectiveModel(),
+                        modifier = Modifier.padding(start = 42.dp, bottom = 4.dp)
+                    )
+                }
             }
             Spacer(Modifier.height(16.dp))
             Button(
                 onClick = {
                     haptic(HapticFeedbackType.LongPress)
                     Store.upsertProfile((initial ?: Profile()).copy(
-                        name = name.trim(), exposedModel = exposed.trim(), keyIds = selected
+                        name = name.trim(), exposedModel = exposed.trim(), keyIds = selected,
+                        modelOverrides = overrides.filterKeys { it in selected }
                     ))
                     onDismiss()
                 },

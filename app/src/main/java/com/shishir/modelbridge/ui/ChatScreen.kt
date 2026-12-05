@@ -34,13 +34,16 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.gestures.transformable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.*
 import androidx.compose.material3.*
@@ -55,7 +58,9 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.AnnotatedString
@@ -102,18 +107,33 @@ fun ChatScreen(onOpenKeys: () -> Unit) {
         openId = null
     }
 
-    AnimatedContent(
-        targetState = session != null,
-        transitionSpec = {
-            (slideInHorizontally(tween(260)) { if (targetState) it / 6 else -it / 6 } + fadeIn(tween(260)))
-                .togetherWith(slideOutHorizontally(tween(260)) { if (targetState) -it / 6 else it / 6 } + fadeOut(tween(200)))
-        },
-        label = "chatNav"
-    ) { open ->
-        if (open && session != null) {
-            ConversationView(session, onBack = { openId = null }, onOpenKeys = onOpenKeys)
+    BoxWithConstraints(Modifier.fillMaxSize()) {
+        val wide = maxWidth >= 840.dp
+        if (wide && session != null) {
+            Row(Modifier.fillMaxSize()) {
+                Box(Modifier.weight(0.36f).fillMaxHeight()) {
+                    SessionListView(onOpen = { openId = it }, onOpenKeys = onOpenKeys)
+                }
+                VerticalDivider()
+                Box(Modifier.weight(0.64f).fillMaxHeight()) {
+                    ConversationView(session, onBack = { openId = null }, onOpenKeys = onOpenKeys)
+                }
+            }
         } else {
-            SessionListView(onOpen = { openId = it }, onOpenKeys = onOpenKeys)
+            AnimatedContent(
+                targetState = session != null,
+                transitionSpec = {
+                    (slideInHorizontally(mbSpring()) { if (targetState) it / 6 else -it / 6 } + fadeIn(mbSpring()))
+                        .togetherWith(slideOutHorizontally(mbSpring()) { if (targetState) -it / 6 else it / 6 } + fadeOut(tween(140)))
+                },
+                label = "chatNav"
+            ) { open ->
+                if (open && session != null) {
+                    ConversationView(session, onBack = { openId = null }, onOpenKeys = onOpenKeys)
+                } else {
+                    SessionListView(onOpen = { openId = it }, onOpenKeys = onOpenKeys)
+                }
+            }
         }
     }
 }
@@ -131,9 +151,14 @@ private fun SessionListView(onOpen: (String) -> Unit, onOpenKeys: () -> Unit) {
     var renameSession by remember { mutableStateOf<ChatSession?>(null) }
     var moveSession by remember { mutableStateOf<ChatSession?>(null) }
     var deleteSession by remember { mutableStateOf<ChatSession?>(null) }
+    var query by remember { mutableStateOf("") }
 
     val sessions = state.chatSessions
         .filter { filterProject == null || it.projectId == filterProject }
+        .filter { q ->
+            query.isBlank() || q.title.contains(query, true) ||
+                q.messages.any { it.content.contains(query, true) }
+        }
         .sortedByDescending { it.updatedAt }
 
     Column(Modifier.fillMaxSize().padding(horizontal = 16.dp)) {
@@ -155,6 +180,11 @@ private fun SessionListView(onOpen: (String) -> Unit, onOpenKeys: () -> Unit) {
                 Text("New chat", fontSize = 13.sp)
             }
         }
+        Spacer(Modifier.height(8.dp))
+        MbField(query, { query = it }, "Search chats", placeholder = "Title or message text…",
+            trailing = if (query.isNotEmpty()) ({
+                IconButton(onClick = { query = "" }) { Icon(Icons.Rounded.Close, "Clear", Modifier.size(16.dp)) }
+            }) else null)
         Spacer(Modifier.height(8.dp))
 
         if (state.keys.none { it.enabled && it.apiKey.isNotBlank() }) {
@@ -398,6 +428,60 @@ private fun ConversationView(session: ChatSession, onBack: () -> Unit, onOpenKey
     var overflow by remember { mutableStateOf(false) }
     var pendingAtt by remember(session.id) { mutableStateOf<List<PendingAtt>>(emptyList()) }
     var imageMode by remember(session.id) { mutableStateOf(false) }
+    var editingId by remember(session.id) { mutableStateOf<String?>(null) }
+    var lightbox by remember { mutableStateOf<String?>(null) }
+    var showBranches by remember { mutableStateOf(false) }
+    var exportFile by remember { mutableStateOf<java.io.File?>(null) }
+    val barHidden = LocalBarHidden.current
+
+    // share-sheet intake: text becomes the prompt, images become attachments
+    LaunchedEffect(Unit) {
+        UiNav.sharedText.value?.let { t -> input = t; UiNav.sharedText.value = null }
+        val imgs = UiNav.sharedImages.value
+        if (imgs.isNotEmpty()) {
+            UiNav.sharedImages.value = emptyList()
+            pendingAtt = (pendingAtt + imgs.mapNotNull { p ->
+                val f = java.io.File(p)
+                if (!f.isFile) null else runCatching {
+                    PendingAtt(f.name, "image/jpeg", true, Base64.encodeToString(f.readBytes(), Base64.NO_WRAP))
+                }.getOrNull()
+            }).takeLast(4)
+        }
+    }
+
+    val exportLauncher = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("text/markdown")) { uri ->
+        val f = exportFile
+        if (uri != null && f != null) {
+            runCatching {
+                context.contentResolver.openOutputStream(uri)?.use { out -> f.inputStream().use { it.copyTo(out) } }
+                Toast.makeText(context, "Saved", Toast.LENGTH_SHORT).show()
+            }.onFailure { Toast.makeText(context, "Save failed", Toast.LENGTH_SHORT).show() }
+        }
+        exportFile = null
+    }
+
+    fun exportMarkdown() {
+        val sb = StringBuilder("# $title\n\n")
+        for (m in messages) {
+            sb.append(if (m.role == "user") "## You\n\n" else "## ModelBridge (${m.keyLabel.ifBlank { "assistant" }})\n\n")
+            sb.append(m.content).append("\n\n")
+        }
+        val out = java.io.File(context.cacheDir, "chat-${session.id.take(8)}.md")
+        runCatching { out.writeText(sb.toString()) }
+            .onSuccess { exportFile = out; exportLauncher.launch("$title.md") }
+            .onFailure { Toast.makeText(context, "Export failed", Toast.LENGTH_SHORT).show() }
+    }
+
+    fun editMessage(id: String) {
+        val m = messages.firstOrNull { it.id == id && it.role == "user" } ?: return
+        editingId = id
+        input = m.content
+        Toast.makeText(context, "Editing — send to create a new branch", Toast.LENGTH_SHORT).show()
+    }
+
+    fun speak(id: String, text: String) {
+        if (Tts.speakingId == id) Tts.stop() else Tts.speak(id, text)
+    }
 
     // ---- voice ----
     var voiceMode by remember(session.id) { mutableIntStateOf(0) }   // 0 idle · 1 listening · 2 transcribing
@@ -481,8 +565,9 @@ private fun ConversationView(session: ChatSession, onBack: () -> Unit, onOpenKey
                         is ChatEvent.KeyUsed -> activeKey = ev.key.displayLabel()
                         is ChatEvent.Delta -> {
                             pending = false
-                            updateLast(synchronized(acc) { acc.toString() })
-                            render()
+                            val t = synchronized(acc) { acc.toString() }
+                            updateLast(t)
+                            webViewRef.value?.evaluateJavascript("streamUpdate(${JSONObject.quote(t)})", null)
                             val now = System.currentTimeMillis()
                             if (now - lastSave.longValue > 2500) {
                                 lastSave.longValue = now
@@ -579,7 +664,19 @@ private fun ConversationView(session: ChatSession, onBack: () -> Unit, onOpenKey
             }
         }
         val userMsg = ChatMessage(role = "user", content = content, attachments = atts)
-        val history = messages + userMsg
+        // editing a sent message: keep the old tail as a switchable branch, then truncate
+        val editIdx = editingId?.let { id -> messages.indexOfFirst { it.id == id } } ?: -1
+        var base = messages
+        if (editIdx >= 0) {
+            val snap = BranchSnap(
+                label = "Edit " + java.text.SimpleDateFormat("HH:mm", java.util.Locale.US).format(java.util.Date()),
+                fromIndex = editIdx, messages = messages.drop(editIdx)
+            )
+            Store.upsertSession(session.copy(branches = (session.branches + snap).takeLast(6)))
+            base = messages.take(editIdx)
+            editingId = null
+        }
+        val history = base + userMsg
         if (title == "New chat") title = ChatEngine.titleFor(text.ifEmpty { pendingAtt.first().name })
         messages = history + ChatMessage(role = "assistant")
         input = ""
@@ -704,6 +801,14 @@ private fun ConversationView(session: ChatSession, onBack: () -> Unit, onOpenKey
                     DropdownMenuItem(text = { Text("System prompt", fontSize = 13.sp) },
                         leadingIcon = { Icon(Icons.Rounded.Psychology, null, Modifier.size(16.dp)) },
                         onClick = { overflow = false; showSystem = true })
+                    DropdownMenuItem(text = { Text("Export as Markdown", fontSize = 13.sp) },
+                        leadingIcon = { Icon(Icons.Rounded.IosShare, null, Modifier.size(16.dp)) },
+                        onClick = { overflow = false; exportMarkdown() })
+                    if (session.branches.isNotEmpty()) {
+                        DropdownMenuItem(text = { Text("Branches (${session.branches.size})", fontSize = 13.sp) },
+                            leadingIcon = { Icon(Icons.Rounded.AccountTree, null, Modifier.size(16.dp)) },
+                            onClick = { overflow = false; showBranches = true })
+                    }
                     DropdownMenuItem(text = { Text("Rename", fontSize = 13.sp) },
                         leadingIcon = { Icon(Icons.Rounded.Edit, null, Modifier.size(16.dp)) },
                         onClick = { overflow = false; showRename = true })
@@ -792,6 +897,14 @@ private fun ConversationView(session: ChatSession, onBack: () -> Unit, onOpenKey
                             fun regenerate() {
                                 mainHandler.post { regenerate() }
                             }
+                            @JavascriptInterface
+                            fun onScroll(down: Boolean) { mainHandler.post { barHidden.value = down } }
+                            @JavascriptInterface
+                            fun speak(id: String, text: String) { mainHandler.post { speak(id, text) } }
+                            @JavascriptInterface
+                            fun editMessage(id: String) { mainHandler.post { editMessage(id) } }
+                            @JavascriptInterface
+                            fun openImage(src: String) { mainHandler.post { lightbox = src } }
                         }, "MB")
                         webViewClient = object : WebViewClient() {
                             override fun shouldInterceptRequest(view: WebView, request: WebResourceRequest): WebResourceResponse? =
@@ -940,8 +1053,8 @@ private fun ConversationView(session: ChatSession, onBack: () -> Unit, onOpenKey
     }
 
     htmlPreview?.let { code ->
-        Dialog(onDismissRequest = { htmlPreview = null }, properties = DialogProperties(usePlatformDefaultWidth = false)) {
-            Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
+        Dialog(onDismissRequest = { htmlPreview = null }, properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)) {
+            Surface(Modifier.fillMaxSize().systemBarsPadding(), color = MaterialTheme.colorScheme.background) {
                 Column {
                     Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
                         Icon(Icons.Rounded.Code, null, Modifier.size(18.dp).padding(start = 8.dp))
@@ -962,5 +1075,70 @@ private fun ConversationView(session: ChatSession, onBack: () -> Unit, onOpenKey
                 }
             }
         }
+    }
+
+    // ---- image lightbox with pinch zoom ----
+    lightbox?.let { src ->
+        Dialog(onDismissRequest = { lightbox = null }, properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)) {
+            Box(Modifier.fillMaxSize().background(androidx.compose.ui.graphics.Color.Black).systemBarsPadding()) {
+                var scale by remember { mutableStateOf(1f) }
+                var offset by remember { mutableStateOf(androidx.compose.ui.geometry.Offset.Zero) }
+                val zoomState = androidx.compose.foundation.gestures.rememberTransformableState { zoom, pan, _ ->
+                    scale = (scale * zoom).coerceIn(1f, 6f)
+                    offset = if (scale > 1f) offset + pan else androidx.compose.ui.geometry.Offset.Zero
+                }
+                val bmp = remember(src) {
+                    runCatching {
+                        val b64 = src.substringAfter("base64,", "")
+                        val bytes = Base64.decode(b64, Base64.DEFAULT)
+                        BitmapFactory.decodeByteArray(bytes, 0, bytes.size)?.asImageBitmap()
+                    }.getOrNull()
+                }
+                if (bmp != null) {
+                    Image(bmp, "Image", Modifier.fillMaxSize().padding(12.dp)
+                        .graphicsLayer { scaleX = scale; scaleY = scale; translationX = offset.x; translationY = offset.y }
+                        .transformable(zoomState), contentScale = ContentScale.Fit)
+                }
+                IconButton(onClick = { lightbox = null }, modifier = Modifier.align(Alignment.TopEnd).padding(8.dp)) {
+                    Icon(Icons.Rounded.Close, "Close", tint = androidx.compose.ui.graphics.Color.White)
+                }
+            }
+        }
+    }
+
+    // ---- conversation branches ----
+    if (showBranches) {
+        AlertDialog(
+            onDismissRequest = { showBranches = false },
+            title = { Text("Branches") },
+            text = {
+                Column(Modifier.heightIn(max = 320.dp).verticalScroll(rememberScrollState())) {
+                    Text("Saved alternate continuations from edited messages.", fontSize = 12.sp,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Spacer(Modifier.height(8.dp))
+                    session.branches.forEach { b ->
+                        Row(Modifier.fillMaxWidth().padding(vertical = 5.dp), verticalAlignment = Alignment.CenterVertically) {
+                            Column(Modifier.weight(1f)) {
+                                Text(b.label, fontSize = 13.sp, fontWeight = FontWeight.Medium)
+                                Text("${b.messages.size} message(s) from #${b.fromIndex + 1}", fontSize = 11.sp,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            }
+                            TextButton(onClick = {
+                                val current = BranchSnap(label = "Current", fromIndex = b.fromIndex,
+                                    messages = messages.drop(b.fromIndex))
+                                Store.upsertSession(session.copy(
+                                    messages = messages.take(b.fromIndex) + b.messages,
+                                    branches = session.branches.filterNot { it.id == b.id } + current
+                                ))
+                                messages = messages.take(b.fromIndex) + b.messages
+                                showBranches = false
+                                render(force = true, final = true)
+                            }) { Text("Switch", fontSize = 12.sp) }
+                        }
+                    }
+                }
+            },
+            confirmButton = { TextButton(onClick = { showBranches = false }) { Text("Close") } }
+        )
     }
 }

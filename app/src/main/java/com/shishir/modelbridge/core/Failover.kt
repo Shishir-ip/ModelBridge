@@ -37,6 +37,7 @@ class BridgeEngine {
         if (profile != null) {
             val byId = enabled.associateBy { it.id }
             return profile.keyIds.mapNotNull { byId[it] }
+                .map { k -> profile.modelOverrides[k.id]?.takeIf { it.isNotBlank() }?.let { k.copy(modelCode = it) } ?: k }
         }
         if (model.isEmpty() || model in GENERIC_MODELS) return enabled
         // exact model match first, then the rest as fallback
@@ -48,22 +49,41 @@ class BridgeEngine {
         val now = System.currentTimeMillis()
         val errors = mutableListOf<String>()
         var attempts = 0
-        val ready = candidates.filter { it.cooldownUntil <= now }
+        // capability-aware routing: never fail over into a key that cannot serve this request
+        val need = inferNeed(canonicalReq)
+        val capable = candidates.filter { Routing.can(it, need) }
+        val pool = if (capable.isEmpty()) candidates else capable
+        val ready = pool.filter {
+            it.cooldownUntil <= now && !(settings.quotaAware && Routing.quotaExhausted(it, now))
+        }
         val skipped = candidates.size - ready.size
-        if (skipped > 0) Store.log(LogEntry(type = LogType.INFO, message = "$skipped key(s) skipped (cooling down)"))
+        if (skipped > 0) Store.log(LogEntry(type = LogType.INFO, message = "$skipped key(s) skipped (cooling down / quota / capability)"))
         for (key in ready) {
             attempts++
             val start = System.currentTimeMillis()
             try {
-                val resp = callUpstream(key, canonicalReq, stream, settings.requestTimeoutSec)
+                val resp = Routing.withPermit(key.id, settings.concurrencyPerKey) {
+                    callUpstream(key, canonicalReq, stream, settings.requestTimeoutSec)
+                }
                 if (resp.isSuccessful) {
+                    if (settings.quotaAware) {
+                        Routing.quotaFromHeaders(resp.headers.toMultimap().mapValues { it.value.first() })?.let { (rem, reset) ->
+                            Store.updateQuota(key.id, rem, reset)
+                        }
+                    }
                     return EngineOutcome.Success(key, resp, attempts)
                 }
                 val code = resp.code
                 val errBody = runCatching { resp.body?.string()?.take(300) ?: "" }.getOrDefault("")
+                val headers = resp.headers.toMultimap().mapValues { it.value.first() }
                 resp.close()
                 val (cooldownSec, reason) = classify(key, code, resp, settings, errBody)
                 Store.setCooldown(key.id, System.currentTimeMillis() + cooldownSec * 1000L, reason)
+                if (code == 429) {
+                    val reset = Routing.parseReset(headers["retry-after"]) ?: (System.currentTimeMillis() + cooldownSec * 1000L)
+                    Store.updateQuota(key.id, 0, reset)
+                    appContext?.let { Notify.keyExhausted(it, key.displayLabel(), reason) }
+                }
                 Store.recordResult(key.id, false)
                 errors.add("${key.displayLabel()}: HTTP $code")
                 Store.log(LogEntry(
@@ -168,5 +188,15 @@ class BridgeEngine {
 
     companion object {
         val GENERIC_MODELS = setOf("", "auto", "modelbridge", "default", "mb-auto")
+
+        @Volatile var appContext: android.content.Context? = null
+
+        /** Detect what the request needs so routing only picks capable keys. */
+        fun inferNeed(req: JsonObject): Need {
+            val s = req.toString()
+            if (s.contains("image_url") || s.contains("inline_data")) return Need.VISION
+            if (!req.containsKey("messages") && req.containsKey("input")) return Need.EMBED
+            return Need.CHAT
+        }
     }
 }

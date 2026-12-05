@@ -1,0 +1,25 @@
+# Hand-authored baseline profile: hot startup + first-scroll paths.
+# Installed at first launch by androidx.profileinstaller; speeds cold start
+# and reduces first-frame jank on mid-range devices.
+HSPLcom/shishir/modelbridge/MainActivity;->onCreate(Landroid/os/Bundle;)V
+HSPLcom/shishir/modelbridge/MainActivity;->handleIntent(Landroid/content/Intent;)V
+HSPLcom/shishir/modelbridge/core/Store;->init(Landroid/content/Context;)V
+HSPLcom/shishir/modelbridge/core/StateFile;->load(Ljava/io/File;)Lcom/shishir/modelbridge/core/StateFile$Result;
+HSPLcom/shishir/modelbridge/core/SecretBox;->openState(Lcom/shishir/modelbridge/core/PersistedState;)Lcom/shishir/modelbridge/core/PersistedState;
+HSPLcom/shishir/modelbridge/ui/ThemeKt;->ModelBridgeTheme(Ljava/lang/String;ZLkotlin/jvm/functions/Function2;Landroidx/compose/runtime/Composer;I)V
+HSPLcom/shishir/modelbridge/ui/DesignKt;->getMbTypography()Landroidx/compose/material3/Typography;
+HSPLcom/shishir/modelbridge/ui/HomeScreenKt;->HomeScreen(Lkotlin/jvm/functions/Function0;Lkotlin/jvm/functions/Function0;Lkotlin/jvm/functions/Function0;Lkotlin/jvm/functions/Function0;Lkotlin/jvm/functions/Function0;Landroidx/compose/runtime/Composer;I)V
+HSPLcom/shishir/modelbridge/ui/ComponentsKt;->MbCard(Landroidx/compose/ui/Modifier;Lkotlin/jvm/functions/Function3;Landroidx/compose/runtime/Composer;I)V
+HSPLcom/shishir/modelbridge/ui/ComposerKt;->MbInputArea(Ljava/lang/String;Lkotlin/jvm/functions/Function1;Ljava/util/List;Lkotlin/jvm/functions/Function1;Lkotlin/jvm/functions/Function0;Lkotlin/jvm/functions/Function0;ZLkotlin/jvm/functions/Function0;Lkotlin/jvm/functions/Function0;Lkotlin/jvm/functions/Function0;Ljava/lang/String;ILjava/lang/String;Ljava/util/List;Lkotlin/jvm/functions/Function0;Lkotlin/jvm/functions/Function0;Lkotlin/jvm/functions/Function0;Lkotlin/jvm/functions/Function0;Landroidx/compose/runtime/Composer;II)V
+HSPLcom/shishir/modelbridge/core/BridgeEngine;->resolveCandidates(Ljava/lang/String;)Ljava/util/List;
+HSPLcom/shishir/modelbridge/core/Routing;->capabilities(Lcom/shishir/modelbridge/core/ApiKeyEntry;)Ljava/util/Set;
+Lcom/shishir/modelbridge/MainActivity;
+Lcom/shishir/modelbridge/core/Store;
+Lcom/shishir/modelbridge/core/StateFile;
+Lcom/shishir/modelbridge/ui/HomeScreenKt;
+Lcom/shishir/modelbridge/ui/ChatScreenKt;
+Lcom/shishir/modelbridge/ui/AgentScreenKt;
+Lcom/shishir/modelbridge/ui/ComposerKt;
+Lcom/shishir/modelbridge/ui/ComponentsKt;
+Lcom/shishir/modelbridge/ui/DesignKt;
+Lcom/shishir/modelbridge/ui/ThemeKt;

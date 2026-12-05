@@ -41,6 +41,13 @@ TOOLS
 - write_file / edit_file / read_file / list_files / delete_file: manage project files. edit_file needs the EXACT current text — read first if unsure.
 - web_search / web_fetch: research. Search first, then fetch the most relevant pages. Cite facts you gathered in documents.
 - make_pdf / make_docx: generate real documents from markdown-lite content (# headings, - bullets, **bold**, *italic*, `code`, ``` code fences, --- rules). Write substantial, well-structured content — a paper needs sections, depth and a conclusion. Plain .txt/.md files: just write_file.
+- make_xlsx / make_csv: real spreadsheets. make_xlsx takes sheets = [{"name": str, "rows": [[cell, …], …]}]; make_csv takes rows = [[cell, …], …]. Numbers stay numeric in XLSX.
+- make_epub: real e-book (.epub) with chapters = [{"title": str, "content": markdown-lite}]. Opens in any e-reader.
+- search_workspace: keyword search across all workspace files (your local knowledge base). Use it before re-reading many files.
+- remember: save durable project conventions/decisions to AGENTS.md; it is automatically loaded at the start of every future run in this workspace. Read it via read_file when you need details.
+- run_js: execute JavaScript on-device (sandboxed WebView) and get console output + return value. Use it to TEST logic you wrote (algorithms, parsers, data transforms) before delivering. No DOM/network — pure logic only.
+- list_checkpoints / restore_checkpoint: every write/edit/delete auto-snapshots the workspace. If an edit goes wrong, restore_checkpoint with the id from list_checkpoints.
+- github_pages: publish an HTML site from the workspace to GitHub Pages and return the public URL. Use for "deploy/host my website" requests.
 - make_pptx: generate a real PowerPoint (.pptx). Pass slides = JSON array of {title, subtitle?, bullets?: [strings], text?, image?: "relative/path.png"}. First slide: title+subtitle. Section breaks: title only. Content: title+bullets (4-6 concise bullets per slide, not paragraphs). With image: bullets left, picture right; image alone: full-width picture. 8-12 slides for a typical deck.
 - fetch_image: download a real photo/image from a direct image URL into the workspace (use web_search to find pages, then pick direct .jpg/.png URLs, e.g. from Wikimedia Commons upload.wikimedia.org). Verify the result before using it.
 - generate_image: create a NEW image with AI (uses the user's Gemini/OpenAI/OpenRouter keys, with failover). Args: prompt (detailed description), path (output .png), optional edit_image (workspace path of an image to modify). Use for logos, illustrations, artwork; use fetch_image for real-world photos.
@@ -157,6 +164,107 @@ RULES
                     put("asset", s("relative path of the APK; defaults to the newest .apk in build-output/"))
                     put("make_public", buildJsonObject { put("type", "boolean"); put("description", "make the repo public so anyone can download without login (default true)") })
                 }, emptyList())
+            tool("make_xlsx", "Generate a real Excel (.xlsx) workbook.",
+                buildJsonObject {
+                    put("path", s("output path ending .xlsx"))
+                    putJsonObject("sheets") {
+                        put("type", "array")
+                        putJsonObject("items") {
+                            put("type", "object")
+                            putJsonObject("properties") {
+                                put("name", s("sheet name"))
+                                putJsonObject("rows") { put("type", "array"); putJsonObject("items") { put("type", "array"); putJsonObject("items") { put("type", "string") } } }
+                            }
+                            putJsonArray("required") { add("rows") }
+                        }
+                    }
+                }, listOf("path", "sheets"))
+            tool("make_csv", "Generate a CSV file from rows of cells.",
+                buildJsonObject {
+                    put("path", s("output path ending .csv"))
+                    putJsonObject("rows") { put("type", "array"); putJsonObject("items") { put("type", "array"); putJsonObject("items") { put("type", "string") } } }
+                }, listOf("path", "rows"))
+            tool("make_epub", "Generate a real EPUB e-book.",
+                buildJsonObject {
+                    put("path", s("output path ending .epub"))
+                    put("title", s("book title")); put("author", s("author name"))
+                    putJsonObject("chapters") {
+                        put("type", "array")
+                        putJsonObject("items") {
+                            put("type", "object")
+                            putJsonObject("properties") { put("title", s("chapter title")); put("content", s("markdown-lite body")) }
+                            putJsonArray("required") { add("title"); add("content") }
+                        }
+                    }
+                }, listOf("path", "title", "chapters"))
+            tool("search_workspace", "Keyword-search every text file in the workspace; returns path:line: text hits.",
+                buildJsonObject { put("query", s("keywords")) }, listOf("query"))
+            tool("remember", "Save project conventions/decisions to AGENTS.md (auto-loaded in future runs).",
+                buildJsonObject { put("content", s("full markdown memory content")) }, listOf("content"))
+            tool("run_js", "Execute JavaScript on-device and return console output + return value. Pure logic only (no DOM/network).",
+                buildJsonObject { put("code", s("JavaScript function body; may return a value")) }, listOf("code"))
+            tool("list_checkpoints", "List workspace snapshots (newest first) taken before each file mutation.",
+                buildJsonObject {}, emptyList())
+            tool("restore_checkpoint", "Restore the workspace from a snapshot id.",
+                buildJsonObject { put("id", s("checkpoint id from list_checkpoints")) }, listOf("id"))
+            tool("github_pages", "Publish the workspace (or a subfolder) as a GitHub Pages site; returns the public URL.",
+                buildJsonObject {
+                    put("repo_name", s("repository name, e.g. my-site"))
+                    put("folder", s("workspace subfolder containing index.html; default whole workspace"))
+                }, listOf("repo_name"))
+        }
+
+        /** Base tools + user-defined webhook tools + discovered MCP tools. */
+        fun allTools(mcp: List<AgentExtras.McpTool>): JsonArray = buildJsonArray {
+            tools().forEach { add(it) }
+            for (w in Store.state.value.settings.webhooks) {
+                if (w.name.isBlank() || w.url.isBlank()) continue
+                addJsonObject {
+                    put("type", "function")
+                    putJsonObject("function") {
+                        put("name", "webhook_" + w.name.replace(Regex("[^A-Za-z0-9_]"), "_"))
+                        put("description", "[User webhook] " + w.description.ifBlank { "Calls the user's endpoint ${w.url}" })
+                        putJsonObject("parameters") {
+                            put("type", "object")
+                            putJsonObject("properties") {
+                                putJsonObject("payload") { put("type", "object"); put("description", "arguments forwarded as JSON body (or query for GET)") }
+                            }
+                        }
+                    }
+                }
+            }
+            for (t in mcp) {
+                addJsonObject {
+                    put("type", "function")
+                    putJsonObject("function") {
+                        put("name", t.name)
+                        put("description", t.description)
+                        put("parameters", t.schema)
+                    }
+                }
+            }
+        }
+
+        /**
+         * Context compaction: when history grows past the budget, old tool results are
+         * replaced by one-line summaries so long multi-hour tasks never hit the context limit.
+         * The first user message and the most recent [keepRecent] messages stay verbatim.
+         */
+        fun compact(history: List<JsonObject>, budgetChars: Int = 120_000, keepRecent: Int = 14): List<JsonObject> {
+            val total = history.sumOf { it.toString().length }
+            if (total <= budgetChars || history.size <= keepRecent + 2) return history
+            val head = history.take(1)
+            val tail = history.takeLast(keepRecent)
+            val middle = history.subList(1, history.size - keepRecent)
+            val compacted = middle.map { m ->
+                if (m["role"]?.jsonPrimitive?.contentOrNull == "tool") {
+                    val content = m["content"]?.jsonPrimitive?.contentOrNull ?: ""
+                    if (content.length > 220) m.toMutableMap().apply {
+                        put("content", JsonPrimitive("[compacted] " + content.take(180).replace("\n", " ") + "…"))
+                    }.let { JsonObject(it) } else m
+                } else m
+            }
+            return head + compacted + tail
         }
 
         /** Rebuild canonical OpenAI messages from persisted steps. */
@@ -221,16 +329,22 @@ RULES
     /** Blocking — run on Dispatchers.IO. [steps] must already include the new user step. */
     fun run(steps: List<AgentStep>, candidates: List<ApiKeyEntry>, root: File, emit: (AgentEvent) -> Unit) {
         val settings = Store.state.value.settings
-        val history = historyFrom(steps).toMutableList()
+        val memory = AgentExtras.readMemory(root)
+        val system = SYSTEM_PROMPT + (if (memory.isNotBlank()) "\n\nPROJECT MEMORY (AGENTS.md — follow these conventions):\n$memory" else "")
+        val history = mutableListOf(buildJsonObject { put("role", "system"); put("content", system) })
+        history.addAll(historyFrom(steps))
         val local = steps.toMutableList()
-        val tools = tools()
+        val mcp = runCatching { AgentExtras.discoverMcp() }.getOrDefault(emptyList())
+        val mcpByName = mcp.associateBy { it.name }
+        val tools = allTools(mcp)
         var turns = 0
 
         while (turns < settings.agentMaxTurns) {
             if (cancelled) { emit(AgentEvent.Failed("Stopped")); return }
             turns++
+            val compacted = compact(history)
             val req = buildJsonObject {
-                putJsonArray("messages") { history.forEach { add(it) } }
+                putJsonArray("messages") { compacted.forEach { add(it) } }
                 put("tools", tools)
                 put("tool_choice", "auto")
             }
@@ -260,9 +374,12 @@ RULES
                         return
                     }
                     Store.recordResult(key.id, true)
+                    val usage = openAi.o("usage")
                     Store.log(LogEntry(type = LogType.SUCCESS, keyLabel = key.displayLabel(),
                         provider = key.preset().displayName, model = key.effectiveModel(),
-                        message = "Agent turn $turns OK"))
+                        message = "Agent turn $turns OK",
+                        tokensIn = usage?.get("prompt_tokens")?.jsonPrimitive?.longOrNull ?: 0,
+                        tokensOut = usage?.get("completion_tokens")?.jsonPrimitive?.longOrNull ?: 0))
                     val content = msg.s("content") ?: ""
                     if (content.isNotBlank()) {
                         val st = AgentStep(kind = "text", content = content,
@@ -351,7 +468,17 @@ RULES
                                     }
                                 }
                             }
-                            else -> AgentTools.execute(name, args, root)
+                            "github_pages" -> {
+                                GitHubBuild(settings.githubToken) { cancelled }.pages(
+                                    root, AgentTools.str(args, "repo_name"), AgentTools.str(args, "folder")
+                                ) { s -> emit(AgentEvent.Status(s)) }
+                            }
+                            else -> when {
+                                name.startsWith("webhook_") ->
+                                    AgentExtras.callWebhook(name.removePrefix("webhook_"), args["payload"]?.jsonObject ?: args)
+                                mcpByName.containsKey(name) -> AgentExtras.callMcp(mcpByName.getValue(name), args)
+                                else -> AgentTools.execute(name, args, root)
+                            }
                         }
                         val isError = result.startsWith("Error")
                         val capped = if (result.length > 6000) result.take(6000) + "\n…[truncated]" else result

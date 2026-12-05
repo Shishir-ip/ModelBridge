@@ -188,7 +188,7 @@ fun MbInputArea(
                                 Modifier.fillMaxWidth().padding(start = 8.dp, end = 8.dp, top = 6.dp, bottom = 2.dp),
                                 horizontalArrangement = Arrangement.spacedBy(8.dp)
                             ) {
-                                items(pendingAtt) { att ->
+                                items(pendingAtt, key = { it.name }) { att ->
                                     Box {
                                         if (att.thumb != null) {
                                             Image(att.thumb, att.name,

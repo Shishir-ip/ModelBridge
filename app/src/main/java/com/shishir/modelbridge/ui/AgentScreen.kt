@@ -92,11 +92,39 @@ private fun mimeFor(name: String): String = when (name.substringAfterLast('.').l
 fun AgentScreen(onOpenKeys: () -> Unit, onOpenSettings: () -> Unit) {
     val state by Store.state.collectAsState()
     var openId by remember { mutableStateOf<String?>(null) }
+    LaunchedEffect(Unit) {
+        UiNav.newAgentTask.collect { n ->
+            if (n > UiNav.consumedAgentTask) {
+                UiNav.consumedAgentTask = n
+                val sess = AgentSession()
+                Store.upsertAgentSession(sess)
+                openId = sess.id
+            }
+        }
+    }
+    LaunchedEffect(Unit) {
+        UiNav.openAgentSession.collect { id ->
+            if (id != null) { openId = id; UiNav.openAgentSession.value = null }
+        }
+    }
     val session = state.agentSessions.firstOrNull { it.id == openId }
-    if (session == null) {
-        AgentListView(onOpen = { openId = it }, onOpenKeys = onOpenKeys)
-    } else {
-        AgentSessionView(session, onBack = { openId = null }, onOpenKeys = onOpenKeys, onOpenSettings = onOpenSettings)
+    BoxWithConstraints(Modifier.fillMaxSize()) {
+        val wide = maxWidth >= 840.dp
+        if (session == null) {
+            AgentListView(onOpen = { openId = it }, onOpenKeys = onOpenKeys)
+        } else if (wide) {
+            Row(Modifier.fillMaxSize()) {
+                Box(Modifier.weight(0.36f).fillMaxHeight()) {
+                    AgentListView(onOpen = { openId = it }, onOpenKeys = onOpenKeys)
+                }
+                VerticalDivider()
+                Box(Modifier.weight(0.64f).fillMaxHeight()) {
+                    AgentSessionView(session, onBack = { openId = null }, onOpenKeys = onOpenKeys, onOpenSettings = onOpenSettings)
+                }
+            }
+        } else {
+            AgentSessionView(session, onBack = { openId = null }, onOpenKeys = onOpenKeys, onOpenSettings = onOpenSettings)
+        }
     }
 }
 
@@ -237,18 +265,22 @@ private fun AgentSessionView(session: AgentSession, onBack: () -> Unit, onOpenKe
         else -> androidx.compose.foundation.isSystemInDarkTheme()
     }
     val root = remember(session.id) { AgentTools.workspaceRoot(context.filesDir, session.id) }
+    val barHidden = LocalBarHidden.current
 
     var title by remember(session.id) { mutableStateOf(session.title) }
-    var steps by remember(session.id) { mutableStateOf(session.steps.filterNot { it.kind == "status" }) }
+    val liveSteps = state.agentSessions.firstOrNull { it.id == session.id }?.steps ?: session.steps
+    var steps by remember(session.id) { mutableStateOf(liveSteps.filterNot { it.kind == "status" }) }
     var input by remember(session.id) { mutableStateOf("") }
-    var running by remember(session.id) { mutableStateOf(false) }
-    var activeKey by remember(session.id) { mutableStateOf("") }
-    var engine by remember(session.id) { mutableStateOf<AgentEngine?>(null) }
+    val runningId by AgentRunner.runningId.collectAsState()
+    val running = runningId == session.id
+    val activeKey by AgentRunner.activeKey.collectAsState()
     var overflow by remember { mutableStateOf(false) }
     var modeMenu by remember { mutableStateOf(false) }
     var showRename by remember { mutableStateOf(false) }
     var showDelete by remember { mutableStateOf(false) }
     var showFiles by remember { mutableStateOf(false) }
+    var showCheckpoints by remember { mutableStateOf(false) }
+    var showMemory by remember { mutableStateOf(false) }
     var viewFile by remember { mutableStateOf<File?>(null) }
     var htmlPreview by remember { mutableStateOf<String?>(null) }
     var exportFile by remember { mutableStateOf<File?>(null) }
@@ -293,7 +325,13 @@ private fun AgentSessionView(session: AgentSession, onBack: () -> Unit, onOpenKe
 
     fun save() {
         val latest = Store.state.value.agentSessions.firstOrNull { it.id == session.id } ?: session
-        Store.upsertAgentSession(latest.copy(title = title, steps = steps, updatedAt = System.currentTimeMillis()))
+        Store.upsertAgentSession(latest.copy(title = title, updatedAt = System.currentTimeMillis()))
+    }
+
+    // the background runner is the single writer of steps; mirror them into the view
+    LaunchedEffect(liveSteps) {
+        steps = liveSteps.filterNot { it.kind == "status" }
+        render(force = true)
     }
 
     fun openArtifact(rel: String) {
@@ -331,52 +369,10 @@ private fun AgentSessionView(session: AgentSession, onBack: () -> Unit, onOpenKe
         exportFile = null
     }
 
-    /** Run the agent for a user step already appended to [steps]. */
+    /** Run the agent for a user step already persisted to the Store session. */
     fun runUser() {
-        running = true
         save()
-        render(force = true)
-        val candidates = if (session.mode == "key") state.keys.filter { it.id == session.keyId }
-        else BridgeEngine().resolveCandidates("auto")
-        val eng = AgentEngine()
-        engine = eng
-        val snapshot = steps
-        scope.launch(Dispatchers.IO) {
-            eng.run(snapshot, candidates, root) { ev ->
-                scope.launch(Dispatchers.Main) {
-                    when (ev) {
-                        is AgentEvent.Turn -> activeKey = ev.key.displayLabel()
-                        is AgentEvent.Text -> { steps = steps + ev.step; render(); save() }
-                        is AgentEvent.ToolStart -> { steps = steps + ev.step; render(force = true) }
-                        is AgentEvent.ToolDone -> {
-                            steps = steps.map { if (it.id == ev.stepId) it.copy(result = ev.result, toolStatus = if (ev.error) "error" else "done") else it }
-                            render(force = true); save()
-                        }
-                        is AgentEvent.Plan -> {
-                            steps = steps.map { if (it.id == ev.step.id) ev.step else it }
-                            render(force = true); save()
-                        }
-                        is AgentEvent.Status -> {
-                            steps = steps.filterNot { it.kind == "status" } + AgentStep(kind = "status", content = ev.message)
-                            render()
-                            val now = System.currentTimeMillis()
-                            if (now - lastSave.longValue > 3000) { lastSave.longValue = now; save() }
-                        }
-                        is AgentEvent.Done -> {
-                            steps = steps.filterNot { it.kind == "status" }
-                            running = false; engine = null; activeKey = ""
-                            save(); render(force = true)
-                        }
-                        is AgentEvent.Failed -> {
-                            steps = steps.filterNot { it.kind == "status" }
-                            if (ev.message != "Stopped") steps = steps + AgentStep(kind = "error", content = ev.message)
-                            running = false; engine = null; activeKey = ""
-                            save(); render(force = true)
-                        }
-                    }
-                }
-            }
-        }
+        AgentService.start(context, session.id)
     }
 
     fun send(overrideText: String? = null) {
@@ -405,7 +401,8 @@ private fun AgentSessionView(session: AgentSession, onBack: () -> Unit, onOpenKe
             }
         }
         val userStep = AgentStep(kind = "user", content = content, attachments = atts)
-        steps = steps + userStep
+        val latest = Store.state.value.agentSessions.firstOrNull { it.id == session.id } ?: session
+        Store.upsertAgentSession(latest.copy(steps = latest.steps + userStep))
         if (title == "New task") title = AgentEngine.titleFor(text.ifEmpty { pendingAtt.first().name })
         input = ""
         pendingAtt = emptyList()
@@ -415,11 +412,11 @@ private fun AgentSessionView(session: AgentSession, onBack: () -> Unit, onOpenKe
     /** Redo the last task: drop everything from the last user step and run it again. */
     fun regenerateAgent() {
         if (running) return
-        val idx = steps.indexOfLast { it.kind == "user" }
+        val latest = Store.state.value.agentSessions.firstOrNull { it.id == session.id } ?: session
+        val idx = latest.steps.indexOfLast { it.kind == "user" }
         if (idx < 0) return
         haptic(HapticFeedbackType.LongPress)
-        val user = steps[idx]
-        steps = steps.take(idx) + user
+        Store.upsertAgentSession(latest.copy(steps = latest.steps.take(idx + 1)))
         runUser()
     }
 
@@ -491,7 +488,7 @@ private fun AgentSessionView(session: AgentSession, onBack: () -> Unit, onOpenKe
 
     DisposableEffect(session.id) {
         onDispose {
-            engine?.cancel()
+            if (!Store.state.value.settings.agentBackground && AgentRunner.isRunning(session.id)) AgentRunner.cancelCurrent()
             typer.cancel()
             webViewRef.value?.destroy()
         }
@@ -502,10 +499,11 @@ private fun AgentSessionView(session: AgentSession, onBack: () -> Unit, onOpenKe
         render(force = true)
     }
 
+    Box(Modifier.fillMaxSize()) {
     Column(Modifier.fillMaxSize().imePadding()) {
         // ---- top bar ----
         Row(Modifier.fillMaxWidth().padding(horizontal = 4.dp, vertical = 2.dp), verticalAlignment = Alignment.CenterVertically) {
-            IconButton(onClick = { haptic(HapticFeedbackType.TextHandleMove); engine?.cancel(); onBack() }) {
+            IconButton(onClick = { haptic(HapticFeedbackType.TextHandleMove); onBack() }) {
                 Icon(Icons.AutoMirrored.Rounded.ArrowBack, "Back")
             }
             Text(title, fontWeight = FontWeight.SemiBold, fontSize = 15.sp, maxLines = 1,
@@ -516,6 +514,12 @@ private fun AgentSessionView(session: AgentSession, onBack: () -> Unit, onOpenKe
                     DropdownMenuItem(text = { Text("Workspace files", fontSize = 13.sp) },
                         leadingIcon = { Icon(Icons.Rounded.FolderOpen, null, Modifier.size(16.dp)) },
                         onClick = { overflow = false; showFiles = true })
+                    DropdownMenuItem(text = { Text("Checkpoints / undo", fontSize = 13.sp) },
+                        leadingIcon = { Icon(Icons.Rounded.History, null, Modifier.size(16.dp)) },
+                        onClick = { overflow = false; showCheckpoints = true })
+                    DropdownMenuItem(text = { Text("Project memory (AGENTS.md)", fontSize = 13.sp) },
+                        leadingIcon = { Icon(Icons.Rounded.Psychology, null, Modifier.size(16.dp)) },
+                        onClick = { overflow = false; showMemory = true })
                     DropdownMenuItem(text = { Text("Rename", fontSize = 13.sp) },
                         leadingIcon = { Icon(Icons.Rounded.Edit, null, Modifier.size(16.dp)) },
                         onClick = { overflow = false; showRename = true })
@@ -605,6 +609,8 @@ private fun AgentSessionView(session: AgentSession, onBack: () -> Unit, onOpenKe
                             fun installApk(path: String) { mainHandler.post { openArtifact(path) } }
                             @android.webkit.JavascriptInterface
                             fun regenerateAgent() { mainHandler.post { regenerateAgent() } }
+                            @android.webkit.JavascriptInterface
+                            fun onScroll(down: Boolean) { mainHandler.post { barHidden.value = down } }
                         }, "MB")
                         webViewClient = object : WebViewClient() {
                             override fun shouldInterceptRequest(view: WebView, request: WebResourceRequest): WebResourceResponse? =
@@ -654,7 +660,7 @@ private fun AgentSessionView(session: AgentSession, onBack: () -> Unit, onOpenKe
             pendingAtt = pendingAtt, onRemoveAtt = { pendingAtt = pendingAtt - it },
             onPickImage = { pickImage.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) },
             onPickFile = { pickFile.launch(arrayOf("*/*")) },
-            busy = running, onSend = { send() }, onStop = { engine?.cancel() }, onMic = { onMicTap() },
+            busy = running, onSend = { send() }, onStop = { AgentRunner.cancelCurrent() }, onMic = { onMicTap() },
             placeholder = "Describe a task…",
             voiceMode = voiceMode, voicePartial = voicePartial, rmsHistory = rmsHistory,
             onVoiceCancel = { typer.cancel(); voiceMode = 0 },
@@ -707,8 +713,8 @@ private fun AgentSessionView(session: AgentSession, onBack: () -> Unit, onOpenKe
                     Text("No files yet — give the agent a task.", fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 } else {
                     LazyColumn(Modifier.heightIn(max = 420.dp)) {
-                        items(files) { (path, size) ->
-                            Row(Modifier.fillMaxWidth().clickable { viewFile = File(root, path) }.padding(vertical = 9.dp),
+                        items(files, key = { it.first }) { (path, size) ->
+                            Row(Modifier.fillMaxWidth().clickable { showFiles = false; viewFile = File(root, path) }.padding(vertical = 9.dp),
                                 verticalAlignment = Alignment.CenterVertically) {
                                 Icon(Icons.Rounded.Description, null, Modifier.size(17.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
                                 Spacer(Modifier.width(10.dp))
@@ -744,16 +750,14 @@ private fun AgentSessionView(session: AgentSession, onBack: () -> Unit, onOpenKe
                 BitmapFactory.decodeFile(f.absolutePath, BitmapFactory.Options().apply { inSampleSize = sample })?.asImageBitmap()
             }.getOrNull() else null
         }
-        Dialog(onDismissRequest = { viewFile = null },
-            properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)) {
-            Surface(Modifier.fillMaxSize().systemBarsPadding(), color = MaterialTheme.colorScheme.background) {
+        MbFullScreenOverlay {
                 Column(Modifier.fillMaxSize()) {
                     Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
                         Icon(Icons.Rounded.Description, null, Modifier.size(18.dp).padding(start = 8.dp))
                         Spacer(Modifier.width(8.dp))
                         Text(f.name, fontWeight = FontWeight.SemiBold, fontSize = 14.sp, maxLines = 1,
                             overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
-                        IconButton(onClick = { viewFile = null }) { Icon(Icons.Rounded.Close, "Close") }
+                        IconButton(onClick = { viewFile = null; showFiles = true }) { Icon(Icons.Rounded.Close, "Close") }
                     }
                     HorizontalDivider()
                     when {
@@ -794,7 +798,6 @@ private fun AgentSessionView(session: AgentSession, onBack: () -> Unit, onOpenKe
                         }
                     }
                 }
-            }
         }
     }
 
@@ -818,7 +821,7 @@ private fun AgentSessionView(session: AgentSession, onBack: () -> Unit, onOpenKe
             text = { Text("\"$title\" and its workspace files will be removed.") },
             confirmButton = {
                 TextButton(onClick = {
-                    engine?.cancel()
+                    if (AgentRunner.isRunning(session.id)) AgentRunner.cancelCurrent()
                     Store.deleteAgentSession(session.id)
                     runCatching { root.deleteRecursively() }
                     showDelete = false; onBack()
@@ -829,9 +832,7 @@ private fun AgentSessionView(session: AgentSession, onBack: () -> Unit, onOpenKe
     }
 
     htmlPreview?.let { code ->
-        Dialog(onDismissRequest = { htmlPreview = null },
-            properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)) {
-            Surface(Modifier.fillMaxSize().systemBarsPadding(), color = MaterialTheme.colorScheme.background) {
+        MbFullScreenOverlay {
                 Column(Modifier.fillMaxSize()) {
                     Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
                         Icon(Icons.Rounded.Code, null, Modifier.size(18.dp).padding(start = 8.dp))
@@ -850,7 +851,56 @@ private fun AgentSessionView(session: AgentSession, onBack: () -> Unit, onOpenKe
                         }
                     }, modifier = Modifier.weight(1f).fillMaxWidth())
                 }
-            }
         }
+    }
+
+    // ---- checkpoints / undo ----
+    if (showCheckpoints) {
+        val cps = remember(showCheckpoints) { Checkpoints.list(root) }
+        AlertDialog(
+            onDismissRequest = { showCheckpoints = false },
+            title = { Text("Checkpoints") },
+            text = {
+                Column(Modifier.heightIn(max = 360.dp).verticalScroll(rememberScrollState())) {
+                    if (cps.isEmpty()) Text(
+                        "No snapshots yet — one is created automatically before every file write, edit or delete.",
+                        fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    cps.forEach { cp ->
+                        Row(Modifier.fillMaxWidth().padding(vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+                            Text(cp.name.removeSuffix(".zip"), fontSize = 12.sp, maxLines = 1,
+                                overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+                            TextButton(onClick = {
+                                runCatching { Checkpoints.restore(root, cp) }
+                                    .onSuccess { Toast.makeText(context, "Workspace restored", Toast.LENGTH_SHORT).show() }
+                                    .onFailure { Toast.makeText(context, "Restore failed", Toast.LENGTH_SHORT).show() }
+                                showCheckpoints = false
+                            }) { Text("Restore", fontSize = 12.sp) }
+                        }
+                    }
+                }
+            },
+            confirmButton = { TextButton(onClick = { showCheckpoints = false }) { Text("Close") } }
+        )
+    }
+
+    // ---- project memory ----
+    if (showMemory) {
+        var mem by remember(showMemory) { mutableStateOf(AgentExtras.readMemory(root)) }
+        AlertDialog(
+            onDismissRequest = { showMemory = false },
+            modifier = Modifier.imePadding(),
+            properties = DialogProperties(decorFitsSystemWindows = false),
+            title = { Text("Project memory (AGENTS.md)") },
+            text = {
+                MbField(mem, { mem = it }, "Conventions, stack, decisions…", singleLine = false,
+                    modifier = Modifier.heightIn(min = 140.dp))
+            },
+            confirmButton = {
+                TextButton(onClick = { AgentExtras.writeMemory(root, mem); showMemory = false }) { Text("Save") }
+            },
+            dismissButton = { TextButton(onClick = { showMemory = false }) { Text("Cancel") } }
+        )
+    }
     }
 }

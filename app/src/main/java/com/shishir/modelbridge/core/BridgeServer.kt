@@ -14,6 +14,11 @@ import kotlin.concurrent.thread
  */
 class BridgeServer(port: Int) : NanoHTTPD(port) {
 
+    companion object {
+        @Volatile var lastRequestAt: Long = System.currentTimeMillis()
+        @Volatile var thermalPaused: Boolean = false
+    }
+
     private val engine = BridgeEngine()
     private val json = Json { ignoreUnknownKeys = true; encodeDefaults = true }
 
@@ -28,8 +33,18 @@ class BridgeServer(port: Int) : NanoHTTPD(port) {
                     put("version", com.shishir.modelbridge.BuildConfig.VERSION_NAME)
                 })
             }
+            lastRequestAt = System.currentTimeMillis()
+            val settings = Store.state.value.settings
+            if (!Routing.allowed(session.remoteIpAddress ?: "", settings.allowlist)) {
+                Store.log(LogEntry(type = LogType.ERROR, message = "Blocked client ${session.remoteIpAddress} (allowlist)"))
+                return errorResp(ClientProtocol.OPENAI, Response.Status.FORBIDDEN,
+                    "This device is not in the ModelBridge client allowlist.")
+            }
+            if (thermalPaused) return errorResp(ClientProtocol.OPENAI, Response.Status.SERVICE_UNAVAILABLE,
+                "ModelBridge is pausing requests while the phone is hot. Try again shortly.")
             if (!authorized(session)) return errorResp(ClientProtocol.OPENAI, Response.Status.UNAUTHORIZED,
                 "Invalid local API key. Copy the key from the ModelBridge app.")
+            val scope = scopeFor(session)
 
             if (method == Method.GET && (uri == "/v1/models" || uri == "/models")) return listModels()
 
@@ -39,11 +54,11 @@ class BridgeServer(port: Int) : NanoHTTPD(port) {
                     ?: return errorResp(ClientProtocol.OPENAI, Response.Status.BAD_REQUEST, "Body must be a JSON object")
                 when {
                     uri == "/v1/chat/completions" || uri == "/chat/completions" ->
-                        return handleChat(body, ClientProtocol.OPENAI)
+                        return handleChat(body, ClientProtocol.OPENAI, scope = scope)
                     uri == "/v1/completions" || uri == "/completions" ->
                         return handleLegacyCompletions(body)
                     uri == "/v1/messages" ->
-                        return handleChat(Translate.anthropicReqToOpenAi(body), ClientProtocol.ANTHROPIC)
+                        return handleChat(Translate.anthropicReqToOpenAi(body), ClientProtocol.ANTHROPIC, scope = scope)
                     uri == "/v1/embeddings" ->
                         return handleEmbeddings(bodyStr)
                     uri.startsWith("/v1beta/models/") || uri.startsWith("/v1/models/") -> {
@@ -57,7 +72,7 @@ class BridgeServer(port: Int) : NanoHTTPD(port) {
                                 put("stream", stream)
                             }
                             return handleChat(withStream, ClientProtocol.GEMINI,
-                                geminiSse = session.parameters["alt"]?.contains("sse") == true)
+                                geminiSse = session.parameters["alt"]?.contains("sse") == true, scope = scope)
                         }
                     }
                 }
@@ -73,20 +88,36 @@ class BridgeServer(port: Int) : NanoHTTPD(port) {
     enum class ClientProtocol { OPENAI, ANTHROPIC, GEMINI }
 
     // ---------------- auth ----------------
-    private fun authorized(session: IHTTPSession): Boolean {
-        val expected = Store.state.value.settings.localApiKey
+    private fun presentedToken(session: IHTTPSession): String? {
         val bearer = session.headers["authorization"]?.removePrefix("Bearer ")?.trim()
         val xApi = session.headers["x-api-key"]
         val xGoog = session.headers["x-goog-api-key"]
         val query = session.parameters["key"]?.firstOrNull()
-        return expected == bearer || expected == xApi || expected == xGoog || expected == query
+        return listOfNotNull(bearer, xApi, xGoog, query).firstOrNull { it.isNotBlank() }
+    }
+
+    private fun authorized(session: IHTTPSession): Boolean {
+        val token = presentedToken(session) ?: return false
+        val s = Store.state.value.settings
+        return token == s.localApiKey || s.scopedKeys.any { it.token == token }
+    }
+
+    private fun scopeFor(session: IHTTPSession): ScopedKey? {
+        val token = presentedToken(session) ?: return null
+        return Routing.resolveToken(token, Store.state.value.settings)
     }
 
     // ---------------- handlers ----------------
-    private fun handleChat(canonical: JsonObject, client: ClientProtocol, geminiSse: Boolean = true): Response {
+    private fun handleChat(canonical: JsonObject, client: ClientProtocol, geminiSse: Boolean = true, scope: ScopedKey? = null): Response {
         val requestedModel = canonical.s("model") ?: "modelbridge"
         val stream = canonical.b("stream") == true
-        val candidates = engine.resolveCandidates(requestedModel)
+        var candidates = engine.resolveCandidates(requestedModel)
+        if (scope != null && scope.profileIds.isNotEmpty()) {
+            val allowedKeys = Store.state.value.profiles
+                .filter { it.id in scope.profileIds }
+                .flatMap { it.keyIds }.toSet()
+            candidates = candidates.filter { it.id in allowedKeys }
+        }
         val start = System.currentTimeMillis()
         return when (val outcome = engine.execute(canonical, candidates, stream)) {
             is EngineOutcome.Failure -> {
