@@ -72,9 +72,10 @@ fun ModelsScreen(onBack: () -> Unit) {
                     fontSize = 12.sp, color = Accent.green, lineHeight = 16.sp)
             }
             Spacer(Modifier.height(8.dp))
-            Text("Enabled models work like normal API keys: Chat, Agent and your LAN server all use them, " +
-                "and they take over automatically when your cloud keys run out. Everything stays on this phone — " +
-                "no internet, no account, no API key needed.",
+            Text("Enabled models work like normal API keys for Chat and your LAN server, and they " +
+                "take over automatically when your cloud keys run out. Everything stays on this phone — " +
+                "no internet, no account, no API key needed. They are text-only: Agent tasks (building " +
+                "apps, files, web, GitHub) still need a cloud API key.",
                 fontSize = 11.sp, lineHeight = 15.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
         Spacer(Modifier.height(14.dp))
@@ -184,6 +185,23 @@ fun ModelsScreen(onBack: () -> Unit) {
                         }
                     }
                 }
+                Spacer(Modifier.height(6.dp))
+                // Capability chips — what this model can actually do.
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                    spec.abilities.forEach { ab ->
+                        Box(Modifier.background(Accent.blue.copy(alpha = 0.12f), RoundedCornerShape(50))
+                            .padding(horizontal = 9.dp, vertical = 3.dp)) {
+                            Text(ab, fontSize = 10.sp, color = Accent.blue, fontWeight = FontWeight.SemiBold)
+                        }
+                    }
+                }
+                Spacer(Modifier.height(6.dp))
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Icon(Icons.Rounded.Info, null, Modifier.size(13.dp), tint = Accent.amber)
+                    Spacer(Modifier.width(5.dp))
+                    Text("Text-only · no vision. Works in Chat & server; Agent tasks need a cloud key.",
+                        fontSize = 10.sp, lineHeight = 14.sp, color = Accent.amber)
+                }
                 Spacer(Modifier.height(10.dp))
 
                 when {
@@ -252,7 +270,9 @@ fun ModelsScreen(onBack: () -> Unit) {
 
         Text("Models are downloaded once from the public litert-community repository on HuggingFace and " +
             "stored privately inside the app. Deleting a model frees its space immediately. " +
-            "On-device answers are slower and simpler than cloud models — they are your offline safety net.",
+            "On-device answers are slower and simpler than cloud models — they are your offline safety net " +
+            "for Chat. All of them are text-only (no image understanding or generation); for Agent tasks " +
+            "like building apps or making documents, use a cloud API key.",
             fontSize = 11.sp, lineHeight = 15.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
         Spacer(Modifier.height(24.dp))
     }

@@ -23,11 +23,19 @@ data class LocalModelSpec(
     val description: String,
     val goodFor: List<String>,
     val tier: String,            // entry | mid | high | flagship
-    val gated: Boolean = false   // true = needs a HuggingFace token + accepted license
+    val gated: Boolean = false,  // true = needs a HuggingFace token + accepted license
+    val abilities: List<String> = listOf("Text chat")  // what this model can actually do
 )
 
 object LocalModelCatalog {
     private const val HF = "https://huggingface.co/litert-community"
+
+    /** Honest capability note: these LiteRT models are text-only chat. They cannot
+     *  produce the structured tool-calls the Agent needs, so Agent tasks require a
+     *  cloud API key. None of them accept images (vision) or generate images. */
+    const val agentNote = "On-device models are text-only chat — perfect for Chat and your LAN " +
+        "server, and they take over when cloud keys run out. Agent tasks (building apps, making " +
+        "files, web research, GitHub) need a cloud API key with tool-calling."
 
     val models = listOf(
         LocalModelSpec(
@@ -48,7 +56,7 @@ object LocalModelCatalog {
                 "surprisingly capable: everyday chat, short drafts, and multilingual replies " +
                 "(including Bangla). The best no-setup pick for most budget and mid phones.",
             listOf("No account needed", "Everyday chat", "Multilingual / Bangla", "Budget & mid phones"),
-            "entry"
+            "entry", abilities = listOf("Text chat", "Multilingual")
         ),
         LocalModelSpec(
             "gemma3-270m", "Gemma 3 270M", "gemma", "270M", 304, 3,
@@ -87,7 +95,7 @@ object LocalModelCatalog {
                 "other South-Asian languages), good at code snippets and structured output. " +
                 "A great pick if you chat in more than one language.",
             listOf("Multilingual / Bangla", "Code snippets", "Structured output", "8GB+ RAM"),
-            "high"
+            "high", abilities = listOf("Text chat", "Multilingual", "Code")
         ),
         LocalModelSpec(
             "deepseek-r1-15b", "DeepSeek-R1 Distill 1.5B", "qwen", "1.5B", 1861, 8,
@@ -97,7 +105,7 @@ object LocalModelCatalog {
                 "step-by-step before answering — best local choice for math, logic puzzles " +
                 "and careful analysis. Slower than the others because it reasons first.",
             listOf("Math & logic", "Step-by-step reasoning", "Analysis", "8GB+ RAM"),
-            "high"
+            "high", abilities = listOf("Text chat", "Reasoning")
         ),
         LocalModelSpec(
             "gemma2-2b-q8", "Gemma 2 2B (q8)", "gemma", "2B", 2713, 12,
@@ -107,7 +115,7 @@ object LocalModelCatalog {
                 "coherent long answers and best instruction following — needs a flagship " +
                 "phone with 12GB+ RAM (e.g. Find X9 Pro, S24 Ultra, Pixel 9 Pro).",
             listOf("Best quality", "Long-form writing", "Flagship phones 12GB+"),
-            "flagship", gated = true
+            "flagship", gated = true, abilities = listOf("Text chat", "Long-form")
         )
     )
 

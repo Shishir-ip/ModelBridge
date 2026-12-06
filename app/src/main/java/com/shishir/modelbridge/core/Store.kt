@@ -139,6 +139,11 @@ object Store {
         s.keys.any { it.enabled && it.apiKey.isNotBlank() } ||
             s.localModels.any { it.enabled && it.downloadedAt > 0 }
 
+    /** True only when a cloud API key can drive Agent tool-calling. On-device models
+     *  are text-only chat and cannot run Agent tasks, so they do not count here. */
+    fun hasAgentKey(s: PersistedState = state.value): Boolean =
+        s.keys.any { it.enabled && it.apiKey.isNotBlank() }
+
     fun setLocalModel(id: String, enabled: Boolean? = null, downloaded: Boolean? = null) = mutate { s ->
         val cur = s.localModels.firstOrNull { it.id == id } ?: LocalModelEntry(id = id)
         val next = cur.copy(

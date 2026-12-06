@@ -162,6 +162,9 @@ fun AppRoot() {
         route = "home"
     }
 
+    // The bottom navigation bar is constant: always restore it on navigation.
+    LaunchedEffect(route) { barHidden.value = false }
+
     CompositionLocalProvider(LocalBarHidden provides barHidden, LocalReduceMotion provides state.settings.reduceMotion) {
         Scaffold(
             containerColor = MaterialTheme.colorScheme.background,

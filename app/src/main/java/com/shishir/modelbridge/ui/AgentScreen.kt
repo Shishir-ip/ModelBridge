@@ -216,8 +216,8 @@ private fun AgentListView(onOpen: (String) -> Unit, onOpenKeys: () -> Unit) {
         FloatingActionButton(
             onClick = {
                 haptic(HapticFeedbackType.LongPress)
-                if (!Store.hasUsableKey(state)) {
-                    Toast.makeText(context, "Add an API key first", Toast.LENGTH_SHORT).show()
+                if (!Store.hasAgentKey(state)) {
+                    Toast.makeText(context, "Agent needs a cloud API key — on-device models are chat-only", Toast.LENGTH_LONG).show()
                     onOpenKeys()
                 } else {
                     val sess = AgentSession()
@@ -265,7 +265,6 @@ private fun AgentSessionView(session: AgentSession, onBack: () -> Unit, onOpenKe
         else -> androidx.compose.foundation.isSystemInDarkTheme()
     }
     val root = remember(session.id) { AgentTools.workspaceRoot(context.filesDir, session.id) }
-    val barHidden = LocalBarHidden.current
 
     var title by remember(session.id) { mutableStateOf(session.title) }
     val liveSteps = state.agentSessions.firstOrNull { it.id == session.id }?.steps ?: session.steps
@@ -385,8 +384,8 @@ private fun AgentSessionView(session: AgentSession, onBack: () -> Unit, onOpenKe
         val text = (overrideText ?: input).trim()
         if ((text.isEmpty() && pendingAtt.isEmpty()) || running) return
         haptic(HapticFeedbackType.LongPress)
-        if (!Store.hasUsableKey(state)) {
-            Toast.makeText(context, "Add an API key first", Toast.LENGTH_SHORT).show(); onOpenKeys(); return
+        if (!Store.hasAgentKey(state)) {
+            Toast.makeText(context, "Agent needs a cloud API key — on-device models are chat-only", Toast.LENGTH_LONG).show(); onOpenKeys(); return
         }
         // attachments: images go into the workspace AND the vision message; text files are
         // copied into the workspace so the agent can read/edit them with its tools.
@@ -616,7 +615,7 @@ private fun AgentSessionView(session: AgentSession, onBack: () -> Unit, onOpenKe
                             @android.webkit.JavascriptInterface
                             fun regenerateAgent() { mainHandler.post { regenerateAgent() } }
                             @android.webkit.JavascriptInterface
-                            fun onScroll(down: Boolean) { mainHandler.post { barHidden.value = down } }
+                            fun onScroll(down: Boolean) { /* bottom navigation stays constant — never hide on scroll */ }
                         }, "MB")
                         webViewClient = object : WebViewClient() {
                             override fun shouldInterceptRequest(view: WebView, request: WebResourceRequest): WebResourceResponse? =

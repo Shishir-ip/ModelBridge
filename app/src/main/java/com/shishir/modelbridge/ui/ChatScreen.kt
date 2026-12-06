@@ -432,7 +432,6 @@ private fun ConversationView(session: ChatSession, onBack: () -> Unit, onOpenKey
     var lightbox by remember { mutableStateOf<String?>(null) }
     var showBranches by remember { mutableStateOf(false) }
     var exportFile by remember { mutableStateOf<java.io.File?>(null) }
-    val barHidden = LocalBarHidden.current
 
     // share-sheet intake: text becomes the prompt, images become attachments
     LaunchedEffect(Unit) {
@@ -898,7 +897,7 @@ private fun ConversationView(session: ChatSession, onBack: () -> Unit, onOpenKey
                                 mainHandler.post { regenerate() }
                             }
                             @JavascriptInterface
-                            fun onScroll(down: Boolean) { mainHandler.post { barHidden.value = down } }
+                            fun onScroll(down: Boolean) { /* bottom navigation stays constant — never hide on scroll */ }
                             @JavascriptInterface
                             fun speak(id: String, text: String) { mainHandler.post { speak(id, text) } }
                             @JavascriptInterface

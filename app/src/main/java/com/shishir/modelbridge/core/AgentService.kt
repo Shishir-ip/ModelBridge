@@ -34,9 +34,22 @@ object AgentRunner {
         val sess = Store.state.value.agentSessions.firstOrNull { it.id == sessionId } ?: return
         runningId.value = sessionId
         val root = AgentTools.workspaceRoot(context.filesDir, sessionId)
-        val candidates = if (sess.mode == "key")
+        val rawCandidates = if (sess.mode == "key")
             Store.state.value.keys.filter { it.id == sess.keyId && it.enabled }
         else BridgeEngine().resolveCandidates("auto")
+        // On-device models are text-only chat and cannot produce the structured tool-calls
+        // the Agent needs. Agent tasks require a cloud API key — fail clearly, not silently.
+        val candidates = rawCandidates.filter { it.providerId != "local" }
+        if (candidates.isEmpty()) {
+            val msg = "Agent tasks need a cloud API key (Gemini, Groq, OpenRouter, OpenAI…). " +
+                "On-device models are text-only chat — they can't build apps, make files, browse " +
+                "the web or use GitHub. Add a cloud key in the Keys tab, then run this task again."
+            val errSteps = sess.steps.filterNot { it.kind == "status" } + AgentStep(kind = "error", content = msg)
+            Store.upsertAgentSession(sess.copy(steps = errSteps, updatedAt = System.currentTimeMillis()))
+            Notify.agentDone(context, sess.title, msg, sessionId)
+            runningId.value = null
+            return
+        }
         val engine = AgentEngine()
         current = engine
         var lastSave = 0L

@@ -203,4 +203,36 @@ class V17Test {
         )
         File(dir, "chart-sample.pptx").writeBytes(PptxGen.build(slides))
     }
+
+    // ---- v1.7.1: model capability labels + agent gating ----
+    @Test fun everyModelHasTextAbility() {
+        LocalModelCatalog.models.forEach {
+            assertTrue("abilities must be labelled: ${it.id}", it.abilities.isNotEmpty())
+            assertTrue("all on-device models are text chat: ${it.id}", it.abilities.contains("Text chat"))
+        }
+        // the reasoning specialist is flagged as such
+        assertTrue(LocalModelCatalog.byId("deepseek-r1-15b")!!.abilities.contains("Reasoning"))
+        assertTrue(LocalModelCatalog.agentNote.isNotBlank())
+    }
+
+    @Test fun localModelsAreChatOnlyInRouting() {
+        val local = ApiKeyEntry(id = "local-x", providerId = "local", apiKey = "local", modelCode = "qwen25-05b")
+        assertEquals(setOf(Need.CHAT), Routing.capabilities(local))
+        assertFalse(Routing.can(local, Need.VISION))
+        assertFalse(Routing.can(local, Need.IMAGE))
+    }
+
+    @Test fun agentKeyRequiresCloudNotLocal() {
+        val localOnly = PersistedState(localModels = listOf(LocalModelEntry(id = "qwen25-05b", enabled = true, downloadedAt = 1)))
+        // a downloaded local model unlocks Chat...
+        assertTrue(Store.hasUsableKey(localOnly))
+        // ...but NOT Agent tasks
+        assertFalse(Store.hasAgentKey(localOnly))
+        // an enabled cloud key unlocks both
+        val withCloud = localOnly.copy(keys = listOf(ApiKeyEntry(providerId = "groq", apiKey = "gsk_test", enabled = true)))
+        assertTrue(Store.hasAgentKey(withCloud))
+        // a disabled or blank cloud key does not count
+        assertFalse(Store.hasAgentKey(localOnly.copy(keys = listOf(ApiKeyEntry(providerId = "groq", apiKey = "gsk_test", enabled = false)))))
+        assertFalse(Store.hasAgentKey(localOnly.copy(keys = listOf(ApiKeyEntry(providerId = "groq", apiKey = "", enabled = true)))))
+    }
 }
