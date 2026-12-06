@@ -2,6 +2,7 @@ package com.shishir.modelbridge.ui
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
@@ -62,12 +63,17 @@ fun ActivityScreen() {
             }
         }
         Spacer(Modifier.height(10.dp))
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            FilterChip(selected = filter == null, onClick = { filter = null }, label = { Text("All", fontSize = 12.sp) })
-            FilterChip(selected = filter == LogType.SUCCESS, onClick = { filter = LogType.SUCCESS }, label = { Text("Success", fontSize = 12.sp) })
-            FilterChip(selected = filter == LogType.SWITCH, onClick = { filter = LogType.SWITCH }, label = { Text("Switched", fontSize = 12.sp) })
-            FilterChip(selected = filter == LogType.ERROR, onClick = { filter = LogType.ERROR }, label = { Text("Errors", fontSize = 12.sp) })
-            FilterChip(selected = showStats, onClick = { showStats = !showStats }, label = { Text("Analytics", fontSize = 12.sp) })
+        // Scrollable: a fixed Row squeezed the 5th chip to ~20px wide, wrapping its
+        // label vertically into a tall pill that stretched the whole header area.
+        Row(
+            Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            FilterChip(selected = filter == null, onClick = { filter = null }, label = { Text("All", fontSize = 12.sp, maxLines = 1) })
+            FilterChip(selected = filter == LogType.SUCCESS, onClick = { filter = LogType.SUCCESS }, label = { Text("Success", fontSize = 12.sp, maxLines = 1) })
+            FilterChip(selected = filter == LogType.SWITCH, onClick = { filter = LogType.SWITCH }, label = { Text("Switched", fontSize = 12.sp, maxLines = 1) })
+            FilterChip(selected = filter == LogType.ERROR, onClick = { filter = LogType.ERROR }, label = { Text("Errors", fontSize = 12.sp, maxLines = 1) })
+            FilterChip(selected = showStats, onClick = { showStats = !showStats }, label = { Text("Analytics", fontSize = 12.sp, maxLines = 1) })
         }
         Spacer(Modifier.height(10.dp))
 

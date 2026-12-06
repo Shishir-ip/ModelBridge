@@ -274,8 +274,12 @@ window.MathJax = {
       streamRaf = 0;
       var t = streamPending; streamPending = null;
       if (t == null) return;
+      // drop the pending typing-dots bubble so it can't shadow the real message
+      var typing = document.querySelector('#chat .msg.assistant .typing');
+      if (typing && typing.parentNode) typing.parentNode.remove();
       var nodes = document.querySelectorAll('#chat .msg.assistant');
-      var last = nodes[nodes.length - 1];
+      var last = null;
+      for (var i = nodes.length - 1; i >= 0; i--) { if (nodes[i].querySelector('.md')) { last = nodes[i]; break; } }
       if (!last) { window.renderChat(JSON.stringify(msgs.concat([{ role:'assistant', content:t }])), { dark: window.__mbDark, streaming:true, pending:false, force:false }); return; }
       var mdEl = last.querySelector('.md');
       if (!mdEl) return;

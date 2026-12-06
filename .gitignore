@@ -14,3 +14,4 @@ keystore.properties
 !docs/**/*.apk
 .qwenwork-media-result-*.json
 .qoder-input-images/
+.tmp-verify/

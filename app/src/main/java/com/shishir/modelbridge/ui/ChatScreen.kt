@@ -187,7 +187,7 @@ private fun SessionListView(onOpen: (String) -> Unit, onOpenKeys: () -> Unit) {
             }) else null)
         Spacer(Modifier.height(8.dp))
 
-        if (state.keys.none { it.enabled && it.apiKey.isNotBlank() }) {
+        if (!Store.hasUsableKey(state)) {
             MbCard {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Icon(Icons.Rounded.Key, null, tint = MaterialTheme.colorScheme.onSurfaceVariant)

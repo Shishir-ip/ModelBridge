@@ -216,7 +216,7 @@ private fun AgentListView(onOpen: (String) -> Unit, onOpenKeys: () -> Unit) {
         FloatingActionButton(
             onClick = {
                 haptic(HapticFeedbackType.LongPress)
-                if (state.keys.none { it.enabled && it.apiKey.isNotBlank() }) {
+                if (!Store.hasUsableKey(state)) {
                     Toast.makeText(context, "Add an API key first", Toast.LENGTH_SHORT).show()
                     onOpenKeys()
                 } else {
@@ -333,6 +333,12 @@ private fun AgentSessionView(session: AgentSession, onBack: () -> Unit, onOpenKe
         steps = liveSteps.filterNot { it.kind == "status" }
         render(force = true)
     }
+    // When a run finishes, runningId clears AFTER the last steps persist. Without
+    // this effect the WebView keeps its last pending=true render and the typing
+    // dots animate forever. Re-render on every running-state change.
+    LaunchedEffect(running) {
+        render(force = true)
+    }
 
     fun openArtifact(rel: String) {
         val f = runCatching { AgentTools.resolve(root, rel) }.getOrNull()
@@ -379,7 +385,7 @@ private fun AgentSessionView(session: AgentSession, onBack: () -> Unit, onOpenKe
         val text = (overrideText ?: input).trim()
         if ((text.isEmpty() && pendingAtt.isEmpty()) || running) return
         haptic(HapticFeedbackType.LongPress)
-        if (state.keys.none { it.enabled && it.apiKey.isNotBlank() }) {
+        if (!Store.hasUsableKey(state)) {
             Toast.makeText(context, "Add an API key first", Toast.LENGTH_SHORT).show(); onOpenKeys(); return
         }
         // attachments: images go into the workspace AND the vision message; text files are
@@ -854,28 +860,59 @@ private fun AgentSessionView(session: AgentSession, onBack: () -> Unit, onOpenKe
         }
     }
 
-    // ---- checkpoints / undo ----
+    // ---- checkpoints / undo with diff review ----
     if (showCheckpoints) {
         val cps = remember(showCheckpoints) { Checkpoints.list(root) }
+        var expanded by remember { mutableStateOf<String?>(null) }
+        var diffs by remember { mutableStateOf<List<Checkpoints.FileDiff>>(emptyList()) }
         AlertDialog(
             onDismissRequest = { showCheckpoints = false },
             title = { Text("Checkpoints") },
             text = {
-                Column(Modifier.heightIn(max = 360.dp).verticalScroll(rememberScrollState())) {
+                Column(Modifier.heightIn(max = 420.dp).verticalScroll(rememberScrollState())) {
                     if (cps.isEmpty()) Text(
                         "No snapshots yet — one is created automatically before every file write, edit or delete.",
                         fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                     cps.forEach { cp ->
-                        Row(Modifier.fillMaxWidth().padding(vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
-                            Text(cp.name.removeSuffix(".zip"), fontSize = 12.sp, maxLines = 1,
-                                overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
-                            TextButton(onClick = {
-                                runCatching { Checkpoints.restore(root, cp) }
-                                    .onSuccess { Toast.makeText(context, "Workspace restored", Toast.LENGTH_SHORT).show() }
-                                    .onFailure { Toast.makeText(context, "Restore failed", Toast.LENGTH_SHORT).show() }
-                                showCheckpoints = false
-                            }) { Text("Restore", fontSize = 12.sp) }
+                        val id = cp.name.removeSuffix(".zip")
+                        Column(Modifier.fillMaxWidth().padding(vertical = 4.dp)) {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Text(id, fontSize = 12.sp, maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+                                TextButton(onClick = {
+                                    if (expanded == id) { expanded = null } else {
+                                        expanded = id
+                                        diffs = runCatching { Checkpoints.diffWithCurrent(root, cp) }.getOrDefault(emptyList())
+                                    }
+                                }) { Text(if (expanded == id) "Hide diff" else "Review", fontSize = 12.sp) }
+                                TextButton(onClick = {
+                                    runCatching { Checkpoints.restore(root, cp) }
+                                        .onSuccess { Toast.makeText(context, "Workspace restored", Toast.LENGTH_SHORT).show() }
+                                        .onFailure { Toast.makeText(context, "Restore failed", Toast.LENGTH_SHORT).show() }
+                                    showCheckpoints = false
+                                }) { Text("Restore", fontSize = 12.sp) }
+                            }
+                            if (expanded == id) {
+                                if (diffs.isEmpty()) Text("No differences from the current workspace.",
+                                    fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                diffs.forEach { fd ->
+                                    Text("${fd.path}  +${fd.added} −${fd.removed}", fontSize = 11.sp,
+                                        fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(top = 6.dp))
+                                    Column(Modifier.fillMaxWidth()
+                                        .background(MaterialTheme.colorScheme.surfaceVariant, RoundedCornerShape(8.dp))
+                                        .padding(8.dp)) {
+                                        fd.lines.filter { it.kind != "same" }.take(40).forEach { ln ->
+                                            Text((if (ln.kind == "add") "+ " else "− ") + ln.text,
+                                                fontSize = 10.sp, fontFamily = androidx.compose.ui.text.font.FontFamily.Monospace,
+                                                color = if (ln.kind == "add") Accent.green else Accent.red,
+                                                maxLines = 3, overflow = TextOverflow.Ellipsis)
+                                        }
+                                        if (fd.lines.count { it.kind != "same" } > 40)
+                                            Text("…more lines hidden", fontSize = 10.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                    }
+                                }
+                            }
                         }
                     }
                 }

@@ -40,15 +40,20 @@ TOOLS
 - set_plan: at the start of any multi-step task, publish a short checklist (3-7 items). Update it (done=true) as you finish each item.
 - write_file / edit_file / read_file / list_files / delete_file: manage project files. edit_file needs the EXACT current text — read first if unsure.
 - web_search / web_fetch: research. Search first, then fetch the most relevant pages. Cite facts you gathered in documents.
+- browse_page: like web_fetch but renders JavaScript in a real browser engine — use it when web_fetch returns empty/garbage (modern JS-heavy sites, docs portals).
+- test_html: after writing ANY HTML/JS project, load it with test_html and read the console report. Fix every reported error and re-test until it says PASS. Never deliver untested HTML.
+- search_knowledge: searches the workspace plus the user's personal knowledge folder (Settings → Agent). Use it when the task references the user's own documents/notes.
+- parallel_tasks: run 2-4 truly independent sub-tasks concurrently (e.g. research 3 competitors at once). Each sub-agent gets its own keys and parallel/taskN/ folder. Merge their results yourself afterwards.
 - make_pdf / make_docx: generate real documents from markdown-lite content (# headings, - bullets, **bold**, *italic*, `code`, ``` code fences, --- rules). Write substantial, well-structured content — a paper needs sections, depth and a conclusion. Plain .txt/.md files: just write_file.
 - make_xlsx / make_csv: real spreadsheets. make_xlsx takes sheets = [{"name": str, "rows": [[cell, …], …]}]; make_csv takes rows = [[cell, …], …]. Numbers stay numeric in XLSX.
 - make_epub: real e-book (.epub) with chapters = [{"title": str, "content": markdown-lite}]. Opens in any e-reader.
 - search_workspace: keyword search across all workspace files (your local knowledge base). Use it before re-reading many files.
 - remember: save durable project conventions/decisions to AGENTS.md; it is automatically loaded at the start of every future run in this workspace. Read it via read_file when you need details.
 - run_js: execute JavaScript on-device (sandboxed WebView) and get console output + return value. Use it to TEST logic you wrote (algorithms, parsers, data transforms) before delivering. No DOM/network — pure logic only.
+- run_python: execute Python 3.11 on-device (stdlib only, no network/pip). Use it to test data processing, math and algorithms; print() results.
 - list_checkpoints / restore_checkpoint: every write/edit/delete auto-snapshots the workspace. If an edit goes wrong, restore_checkpoint with the id from list_checkpoints.
 - github_pages: publish an HTML site from the workspace to GitHub Pages and return the public URL. Use for "deploy/host my website" requests.
-- make_pptx: generate a real PowerPoint (.pptx). Pass slides = JSON array of {title, subtitle?, bullets?: [strings], text?, image?: "relative/path.png"}. First slide: title+subtitle. Section breaks: title only. Content: title+bullets (4-6 concise bullets per slide, not paragraphs). With image: bullets left, picture right; image alone: full-width picture. 8-12 slides for a typical deck.
+- make_pptx: generate a real PowerPoint (.pptx). Pass slides = JSON array of {title, subtitle?, bullets?: [strings], text?, image?: "relative/path.png", chart?: {type: "bar"|"line"|"pie", categories: [labels], values: [numbers], series_name?}}. First slide: title+subtitle. Section breaks: title only. Content: title+bullets (4-6 concise bullets per slide, not paragraphs). With image: bullets left, picture right; image alone: full-width picture. Charts are NATIVE editable PowerPoint charts with an embedded workbook — prefer them over chart images for data. 8-12 slides for a typical deck.
 - fetch_image: download a real photo/image from a direct image URL into the workspace (use web_search to find pages, then pick direct .jpg/.png URLs, e.g. from Wikimedia Commons upload.wikimedia.org). Verify the result before using it.
 - generate_image: create a NEW image with AI (uses the user's Gemini/OpenAI/OpenRouter keys, with failover). Args: prompt (detailed description), path (output .png), optional edit_image (workspace path of an image to modify). Use for logos, illustrations, artwork; use fetch_image for real-world photos.
 - PRESENTATIONS WITH PICTURES: research → gather images (fetch_image for photos, generate_image for artwork) → make_pptx referencing those paths. Every slide deck should look complete; never leave placeholder image paths.
@@ -138,6 +143,10 @@ RULES
                                 putJsonObject("bullets") { put("type", "array"); putJsonObject("items") { put("type", "string") } }
                                 put("text", s("paragraph text instead of bullets"))
                                 put("image", s("optional workspace-relative path of a PNG/JPEG already saved via fetch_image or generate_image"))
+                                putJsonObject("chart") {
+                                    put("type", "object")
+                                    put("description", "optional NATIVE editable chart: {type: bar|line|pie, categories: [labels], values: [numbers], series_name?}. Use for data slides instead of chart images.")
+                                }
                             }
                             putJsonArray("required") { add("title") }
                         }
@@ -203,6 +212,8 @@ RULES
                 buildJsonObject { put("content", s("full markdown memory content")) }, listOf("content"))
             tool("run_js", "Execute JavaScript on-device and return console output + return value. Pure logic only (no DOM/network).",
                 buildJsonObject { put("code", s("JavaScript function body; may return a value")) }, listOf("code"))
+            tool("run_python", "Execute Python 3.11 on-device (stdlib only) and return stdout/stderr. Use to TEST data processing, algorithms and calculations you write. No network, no pip packages.",
+                buildJsonObject { put("code", s("Python code; print() to produce output")) }, listOf("code"))
             tool("list_checkpoints", "List workspace snapshots (newest first) taken before each file mutation.",
                 buildJsonObject {}, emptyList())
             tool("restore_checkpoint", "Restore the workspace from a snapshot id.",
@@ -212,6 +223,23 @@ RULES
                     put("repo_name", s("repository name, e.g. my-site"))
                     put("folder", s("workspace subfolder containing index.html; default whole workspace"))
                 }, listOf("repo_name"))
+            tool("browse_page", "Open a URL in a real rendered browser engine (JavaScript executes) and return the visible text. Use for JS-heavy sites where web_fetch returns nothing useful.",
+                buildJsonObject { put("url", s("http(s) URL")) }, listOf("url"))
+            tool("test_html", "Load an HTML file you wrote in a real browser engine and report console errors + rendered content. ALWAYS call this after writing HTML/JS and fix any reported errors before finishing.",
+                buildJsonObject { put("path", s("workspace-relative .html path")) }, listOf("path"))
+            tool("search_knowledge", "Search the workspace AND the user's personal knowledge folder (if configured) for keywords; returns matching lines with sources.",
+                buildJsonObject { put("query", s("keywords")) }, listOf("query"))
+            tool("parallel_tasks", "Run 2-4 independent sub-tasks at the same time (e.g. research several topics), each with its own agent and key. Returns all results. Use only when sub-tasks are truly independent.",
+                buildJsonObject {
+                    putJsonObject("tasks") {
+                        put("type", "array")
+                        putJsonObject("items") {
+                            put("type", "object")
+                            putJsonObject("properties") { put("title", s("short label")); put("prompt", s("full self-contained instruction for the sub-agent")) }
+                            putJsonArray("required") { add("title"); add("prompt") }
+                        }
+                    }
+                }, listOf("tasks"))
         }
 
         /** Base tools + user-defined webhook tools + discovered MCP tools. */
@@ -363,7 +391,7 @@ RULES
                         return
                     }
                     val openAi = when (key.protocol()) {
-                        Protocol.OPENAI -> parsed
+                        Protocol.OPENAI, Protocol.LOCAL -> parsed
                         Protocol.GEMINI -> Translate.geminiRespToOpenAi(parsed, key.effectiveModel())
                         Protocol.ANTHROPIC -> Translate.anthropicRespToOpenAi(parsed, key.effectiveModel())
                     }

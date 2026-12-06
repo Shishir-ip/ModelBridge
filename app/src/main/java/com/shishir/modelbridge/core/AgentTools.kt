@@ -237,13 +237,26 @@ object AgentTools {
                     else skipped.add(imgPath)
                 } else skipped.add(imgPath)
             }
+            var chart: PptxGen.Chart? = null
+            (o["chart"] as? JsonObject)?.let { c ->
+                val cats = (c["categories"] as? JsonArray)?.map { it.jsonPrimitive.content } ?: emptyList()
+                val vals = (c["values"] as? JsonArray)?.mapNotNull { it.jsonPrimitive.content.toDoubleOrNull() } ?: emptyList()
+                if (cats.isNotEmpty() && vals.isNotEmpty()) {
+                    chart = PptxGen.Chart(
+                        type = str(c, "type").ifBlank { "bar" },
+                        categories = cats, values = vals,
+                        seriesName = str(c, "series_name").ifBlank { "Value" }
+                    )
+                } else skipped.add("chart on slide ${i + 1} (needs categories + values)")
+            }
             PptxGen.Slide(
                 title = str(o, "title"),
                 subtitle = str(o, "subtitle"),
                 bullets = bullets,
                 text = str(o, "text"),
                 image = img,
-                imageIsJpeg = img?.let { PptxGen.isJpeg(it) } ?: false
+                imageIsJpeg = img?.let { PptxGen.isJpeg(it) } ?: false,
+                chart = chart
             )
         }
         val f = resolve(root, path)
@@ -342,6 +355,7 @@ object AgentTools {
             "search_workspace" -> AgentExtras.searchWorkspace(root, str(args, "query"))
             "remember" -> AgentExtras.writeMemory(root, str(args, "content"))
             "run_js" -> AgentExtras.runJs(str(args, "code"))
+            "run_python" -> AgentExtras.runPython(str(args, "code"))
             "list_checkpoints" -> {
                 val cps = Checkpoints.list(root)
                 if (cps.isEmpty()) "(no checkpoints yet)"
@@ -360,6 +374,10 @@ object AgentTools {
                 if (q.isBlank()) "Error: query is empty." else WebTools.formatResults(WebTools.search(q))
             }
             "web_fetch" -> WebTools.fetch(str(args, "url"))
+            "browse_page" -> AgentExtras.browsePage(str(args, "url"))
+            "test_html" -> AgentExtras.testHtml(root, str(args, "path"))
+            "search_knowledge" -> AgentExtras.searchKnowledge(root, str(args, "query"))
+            "parallel_tasks" -> AgentExtras.parallelTasks(root, args["tasks"]?.toString() ?: "[]")
             else -> "Error: unknown tool '$name'"
         }
     } catch (e: Exception) {

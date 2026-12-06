@@ -66,7 +66,8 @@ fun HomeScreen(onStartServer: () -> Unit, onOpenKeys: () -> Unit, onOpenSettings
         ip = Net.localIpv4()
     }
 
-    val activeKeys = state.keys.count { it.enabled && it.cooldownUntil <= now }
+    val activeLocal = state.localModels.count { it.enabled && it.downloadedAt > 0 }
+    val activeKeys = state.keys.count { it.enabled && it.cooldownUntil <= now } + activeLocal
     val coolingKeys = state.keys.count { it.enabled && it.cooldownUntil > now }
     val baseUrl = "http://${ip.ifEmpty { "<phone-ip>" }}:${state.settings.port}/v1"
 
@@ -178,7 +179,7 @@ fun HomeScreen(onStartServer: () -> Unit, onOpenKeys: () -> Unit, onOpenSettings
         }
 
         // ---- Onboarding ----
-        if (state.keys.isEmpty()) {
+        if (state.keys.isEmpty() && state.localModels.none { it.downloadedAt > 0 }) {
             Spacer(Modifier.height(12.dp))
             MbCard {
                 Row(verticalAlignment = Alignment.CenterVertically) {

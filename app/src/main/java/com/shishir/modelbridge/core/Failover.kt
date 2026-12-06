@@ -31,17 +31,26 @@ class BridgeEngine {
     fun resolveCandidates(requestedModel: String?): List<ApiKeyEntry> {
         val s = Store.state.value
         val enabled = s.keys.filter { it.enabled && it.apiKey.isNotBlank() }
+        // Downloaded + enabled on-device models act as normal keys, appended last so
+        // cloud keys are preferred and local is the always-available fallback.
+        val local = s.localModels.filter { it.enabled && it.downloadedAt > 0 }.mapNotNull { lm ->
+            LocalModelCatalog.byId(lm.id)?.let {
+                ApiKeyEntry(id = "local-" + lm.id, label = it.name, providerId = "local",
+                    apiKey = "local", modelCode = lm.id, enabled = true)
+            }
+        }
         val model = requestedModel?.trim() ?: ""
         val profile = s.profiles.firstOrNull { it.enabled && (it.exposedModel == model || it.name == model) }
             ?: s.profiles.firstOrNull { it.enabled && it.id == s.settings.defaultProfileId && model in GENERIC_MODELS }
         if (profile != null) {
-            val byId = enabled.associateBy { it.id }
+            val byId = (enabled + local).associateBy { it.id }
             return profile.keyIds.mapNotNull { byId[it] }
                 .map { k -> profile.modelOverrides[k.id]?.takeIf { it.isNotBlank() }?.let { k.copy(modelCode = it) } ?: k }
         }
-        if (model.isEmpty() || model in GENERIC_MODELS) return enabled
-        // exact model match first, then the rest as fallback
-        return enabled.sortedByDescending { it.modelCode == model }
+        val all = enabled + local
+        if (model.isEmpty() || model in GENERIC_MODELS) return all
+        // exact model match first (incl. local model ids), then the rest as fallback
+        return all.sortedByDescending { it.modelCode == model }
     }
 
     fun execute(canonicalReq: JsonObject, candidates: List<ApiKeyEntry>, stream: Boolean): EngineOutcome {
@@ -122,6 +131,10 @@ class BridgeEngine {
         buildCall(key, canonicalReq, stream, timeoutSec).execute()
 
     internal fun buildCall(key: ApiKeyEntry, canonicalReq: JsonObject, stream: Boolean, timeoutSec: Int): okhttp3.Call {
+        if (key.protocol() == Protocol.LOCAL) {
+            val ctx = appContext ?: throw java.io.IOException("On-device models need the app context")
+            return LocalBridge.call(ctx, key, canonicalReq, stream, timeoutSec)
+        }
         val model = key.effectiveModel()
         val jsonMedia = "application/json; charset=utf-8".toMediaType()
         val reqBuilder: Request.Builder
@@ -165,6 +178,7 @@ class BridgeEngine {
                     .header("Content-Type", "application/json")
                     .post(body.toString().toRequestBody(jsonMedia))
             }
+            Protocol.LOCAL -> throw java.io.IOException("Handled above") // unreachable: LOCAL returns early
         }
         return clientFor(timeoutSec).newCall(reqBuilder.build())
     }

@@ -1,6 +1,9 @@
 # NanoHTTPD
 -keep class fi.iki.elonen.** { *; }
 -dontwarn fi.iki.elonen.**
+# MediaPipe LLM Inference (native JNI bindings)
+-keep class com.google.mediapipe.** { *; }
+-dontwarn com.google.mediapipe.**
 # WebView JS bridge (chat renderer)
 -keepattributes JavascriptInterface
 -keepclassmembers class * { @android.webkit.JavascriptInterface <methods>; }

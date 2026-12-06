@@ -91,7 +91,9 @@ fun PulsingDot(color: Color, modifier: Modifier = Modifier) {
     val transition = rememberInfiniteTransition(label = "pulse")
     val scale by transition.animateFloat(1f, 1.6f, infiniteRepeatable(tween(900), RepeatMode.Reverse), label = "s")
     val alpha by transition.animateFloat(0.9f, 0.3f, infiniteRepeatable(tween(900), RepeatMode.Reverse), label = "a")
-    Box(modifier.size(12.dp), contentAlignment = Alignment.Center) {
+    // Layout box reserves the FULL glow size (12dp × 1.6 = 19.2dp) so the pulse
+    // never draws outside its bounds and gets clipped by parent cards.
+    Box(modifier.size(20.dp), contentAlignment = Alignment.Center) {
         Box(Modifier.size(12.dp).scale(scale).alpha(alpha).background(color, CircleShape))
         Box(Modifier.size(8.dp).background(color, CircleShape))
     }

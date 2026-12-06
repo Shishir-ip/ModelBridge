@@ -52,6 +52,34 @@ object Checkpoints {
         val all = list(root)
         all.drop(KEEP).forEach { it.delete() }
     }
+
+    data class FileDiff(val path: String, val lines: List<Diff.Line>, val added: Int, val removed: Int)
+
+    /** Compare a checkpoint against the current workspace — for the review UI. */
+    fun diffWithCurrent(root: File, checkpoint: File, maxFiles: Int = 12): List<FileDiff> {
+        val old = mutableMapOf<String, String>()
+        ZipInputStream(checkpoint.inputStream().buffered()).use { z ->
+            var e: ZipEntry? = z.nextEntry
+            while (e != null) {
+                if (!e.isDirectory && e.size < 300_000) {
+                    val text = runCatching { z.readBytes().toString(Charsets.UTF_8) }.getOrDefault("")
+                    if (text.isNotEmpty() && !text.contains('\u0000')) old[e.name] = text
+                }
+                z.closeEntry(); e = z.nextEntry
+            }
+        }
+        val out = mutableListOf<FileDiff>()
+        for ((path, oldText) in old) {
+            val cur = File(root, path)
+            val newText = if (cur.exists() && cur.length() < 300_000) runCatching { cur.readText() }.getOrDefault("") else ""
+            if (oldText == newText) continue
+            val d = Diff.lines(oldText, newText)
+            val (a, r) = Diff.summary(d)
+            out.add(FileDiff(path, d, a, r))
+            if (out.size >= maxFiles) break
+        }
+        return out
+    }
 }
 
 object Diff {

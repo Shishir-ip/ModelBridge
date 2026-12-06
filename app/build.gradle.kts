@@ -6,6 +6,7 @@ plugins {
     id("org.jetbrains.kotlin.android")
     id("org.jetbrains.kotlin.plugin.compose")
     id("org.jetbrains.kotlin.plugin.serialization")
+    id("com.chaquo.python")
 }
 
 val ksPropsFile = File("C:/Users/SHISHIR/keystores/modelbridge.properties")
@@ -21,9 +22,10 @@ android {
         applicationId = "com.shishir.modelbridge"
         minSdk = 26
         targetSdk = 35
-        versionCode = 11
-        versionName = "1.6.0"
+        versionCode = 12
+        versionName = "1.7.0"
         vectorDrawables.useSupportLibrary = true
+        ndk { abiFilters += listOf("arm64-v8a", "armeabi-v7a", "x86_64") }
     }
 
     signingConfigs {
@@ -60,6 +62,12 @@ android {
     }
 }
 
+chaquopy {
+    defaultConfig {
+        version = "3.11"
+    }
+}
+
 dependencies {
     implementation("androidx.core:core-ktx:1.15.0")
     implementation("androidx.activity:activity-compose:1.9.3")
@@ -82,6 +90,8 @@ dependencies {
     implementation("androidx.core:core-splashscreen:1.0.1")
     implementation("androidx.profileinstaller:profileinstaller:1.4.1")
     implementation("androidx.metrics:metrics-performance:1.0.0-beta01")
+    // v1.7: on-device open-source models (MediaPipe LLM Inference / LiteRT)
+    implementation("com.google.mediapipe:tasks-genai:0.10.24")
     testImplementation("junit:junit:4.13.2")
     androidTestImplementation("androidx.compose.ui:ui-test-junit4")
     androidTestImplementation("androidx.test.ext:junit:1.2.1")

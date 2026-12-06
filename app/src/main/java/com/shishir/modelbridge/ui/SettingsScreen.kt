@@ -29,7 +29,7 @@ import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.jsonPrimitive
 
 @Composable
-fun SettingsScreen(onBack: () -> Unit) {
+fun SettingsScreen(onBack: () -> Unit, onOpenModels: () -> Unit = {}) {
     val state by Store.state.collectAsState()
     val s = state.settings
     val haptic = mbHaptic()
@@ -74,12 +74,38 @@ fun SettingsScreen(onBack: () -> Unit) {
     ) { uri ->
         if (uri != null) { backupUri = uri; backupMode = "import"; backupPass = ""; showBackup = true }
     }
+    val knowledgeLauncher = rememberLauncherForActivityResult(
+        androidx.activity.result.contract.ActivityResultContracts.OpenDocumentTree()
+    ) { uri ->
+        if (uri != null) {
+            runCatching {
+                context.contentResolver.takePersistableUriPermission(uri,
+                    android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            }
+            Store.updateSettings { it.copy(knowledgeUri = uri.toString()) }
+        }
+    }
 
     Column(Modifier.fillMaxSize().imePadding().verticalScroll(rememberScrollState()).padding(horizontal = 16.dp)) {
         Spacer(Modifier.height(8.dp))
         Row(verticalAlignment = Alignment.CenterVertically) {
             IconButton(onClick = onBack) { Icon(Icons.Rounded.ArrowBack, "Back") }
             Text("Settings", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
+        }
+        Spacer(Modifier.height(8.dp))
+
+        // ---- On-device models entry ----
+        MbCard(Modifier.clickable { haptic(HapticFeedbackType.TextHandleMove); onOpenModels() }) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Icon(Icons.Rounded.Memory, null, tint = Accent.green)
+                Spacer(Modifier.width(12.dp))
+                Column(Modifier.weight(1f)) {
+                    Text("On-device models", fontWeight = FontWeight.SemiBold, fontSize = 14.sp)
+                    Text("Download open-source AI models · works offline, no API key",
+                        fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+                Icon(Icons.Rounded.ChevronRight, null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
         }
         Spacer(Modifier.height(8.dp))
 
@@ -92,6 +118,18 @@ fun SettingsScreen(onBack: () -> Unit) {
                     SegmentedButton(
                         selected = s.theme == id,
                         onClick = { haptic(HapticFeedbackType.TextHandleMove); Store.updateSettings { it.copy(theme = id) } },
+                        shape = SegmentedButtonDefaults.itemShape(i, 3)
+                    ) { Text(label, fontSize = 13.sp) }
+                }
+            }
+            Spacer(Modifier.height(12.dp))
+            Text("Language / ভাষা", fontSize = 14.sp, fontWeight = FontWeight.Medium)
+            Spacer(Modifier.height(8.dp))
+            SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth()) {
+                listOf("auto" to "Auto", "en" to "English", "bn" to "বাংলা").forEachIndexed { i, (id, label) ->
+                    SegmentedButton(
+                        selected = s.language == id,
+                        onClick = { haptic(HapticFeedbackType.TextHandleMove); Store.updateSettings { it.copy(language = id) } },
                         shape = SegmentedButtonDefaults.itemShape(i, 3)
                     ) { Text(label, fontSize = 13.sp) }
                 }
@@ -245,6 +283,31 @@ fun SettingsScreen(onBack: () -> Unit) {
                     Text("Restore", fontSize = 12.sp, maxLines = 1)
                 }
             }
+            Spacer(Modifier.height(10.dp))
+            // ---- v1.7 cloud sync ----
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Icon(Icons.Rounded.CloudSync, null, Modifier.size(16.dp), tint = Accent.blue)
+                Spacer(Modifier.width(8.dp))
+                Text("Cloud sync (private GitHub repo)", fontSize = 13.sp, fontWeight = FontWeight.Medium, modifier = Modifier.weight(1f))
+            }
+            Text("Push an encrypted copy of everything to your own private repo, then restore it on any phone. " +
+                "GitHub only stores ciphertext — your sync password never leaves this device.",
+                fontSize = 11.sp, lineHeight = 14.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Spacer(Modifier.height(8.dp))
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedButton(onClick = { backupMode = "sync-push"; backupPass = ""; showBackup = true },
+                    shape = RoundedCornerShape(12.dp), modifier = Modifier.weight(1f)) {
+                    Icon(Icons.Rounded.CloudUpload, null, Modifier.size(15.dp))
+                    Spacer(Modifier.width(6.dp))
+                    Text("Push to cloud", fontSize = 12.sp, maxLines = 1)
+                }
+                OutlinedButton(onClick = { backupMode = "sync-pull"; backupPass = ""; showBackup = true },
+                    shape = RoundedCornerShape(12.dp), modifier = Modifier.weight(1f)) {
+                    Icon(Icons.Rounded.CloudDownload, null, Modifier.size(15.dp))
+                    Spacer(Modifier.width(6.dp))
+                    Text("Pull & restore", fontSize = 12.sp, maxLines = 1)
+                }
+            }
         }
 
         Spacer(Modifier.height(14.dp))
@@ -287,6 +350,26 @@ fun SettingsScreen(onBack: () -> Unit) {
         Spacer(Modifier.height(14.dp))
         SectionHeader("Agent")
         MbCard {
+            // ---- knowledge folder (RAG) ----
+            Text("Knowledge folder", fontSize = 14.sp, fontWeight = FontWeight.Medium)
+            Text("Pick a folder of your notes/documents (txt, md, csv…). The Agent's search_knowledge tool searches it alongside the workspace.",
+                fontSize = 11.sp, lineHeight = 14.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Spacer(Modifier.height(8.dp))
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedButton(onClick = { knowledgeLauncher.launch(null) },
+                    shape = RoundedCornerShape(12.dp), modifier = Modifier.weight(1f)) {
+                    Icon(Icons.Rounded.FolderOpen, null, Modifier.size(15.dp))
+                    Spacer(Modifier.width(6.dp))
+                    Text(if (s.knowledgeUri.isBlank()) "Choose folder" else "Change folder", fontSize = 12.sp, maxLines = 1)
+                }
+                if (s.knowledgeUri.isNotBlank()) {
+                    OutlinedButton(onClick = { Store.updateSettings { it.copy(knowledgeUri = "") } },
+                        shape = RoundedCornerShape(12.dp)) {
+                        Text("Clear", fontSize = 12.sp)
+                    }
+                }
+            }
+            Spacer(Modifier.height(14.dp))
             Text("GitHub account — cloud APK builds", fontSize = 14.sp, fontWeight = FontWeight.Medium)
             Text("Connect once and the Agent can build Android apps: it pushes the project to a private repo in your account, " +
                 "GitHub Actions compiles and signs the APK, and the app downloads it ready to install. " +
@@ -491,11 +574,15 @@ fun SettingsScreen(onBack: () -> Unit) {
             onDismissRequest = { showBackup = false },
             modifier = Modifier.imePadding(),
             properties = androidx.compose.ui.window.DialogProperties(decorFitsSystemWindows = false),
-            title = { Text(if (backupMode == "export") "Encrypt backup" else "Restore backup") },
+            title = { Text(when (backupMode) { "export" -> "Encrypt backup"; "sync-push" -> "Push to cloud"; "sync-pull" -> "Pull & restore"; else -> "Restore backup" }) },
             text = {
                 Column {
-                    Text(if (backupMode == "export") "Choose a passphrase. You will need it to restore on any phone."
-                    else "Enter the passphrase used when this backup was created.",
+                    Text(when (backupMode) {
+                        "export" -> "Choose a passphrase. You will need it to restore on any phone."
+                        "sync-push" -> "Choose a sync password. The same password restores on your other devices. Requires GitHub connected (Settings → Agent)."
+                        "sync-pull" -> "Enter the sync password used on your other device. This REPLACES local data with the cloud copy."
+                        else -> "Enter the passphrase used when this backup was created."
+                    },
                         fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     Spacer(Modifier.height(8.dp))
                     MbField(backupPass, { backupPass = it }, "Passphrase",
@@ -507,6 +594,21 @@ fun SettingsScreen(onBack: () -> Unit) {
                     showBackup = false
                     if (backupMode == "export") {
                         exportBackupLauncher.launch("modelbridge-backup.mbbk")
+                    } else if (backupMode == "sync-push" || backupMode == "sync-pull") {
+                        val pass = backupPass
+                        val push = backupMode == "sync-push"
+                        scope.launch(Dispatchers.IO) {
+                            val res = if (push) CloudSync.push(pass) else CloudSync.pull(pass)
+                            withContext(Dispatchers.Main) {
+                                res.onSuccess { msg ->
+                                    if (!push) Scheduler.sync(context)
+                                    android.widget.Toast.makeText(context, msg, android.widget.Toast.LENGTH_LONG).show()
+                                }.onFailure { e ->
+                                    android.widget.Toast.makeText(context, e.message ?: "Sync failed", android.widget.Toast.LENGTH_LONG).show()
+                                }
+                            }
+                        }
+                        backupPass = ""
                     } else {
                         val uri = backupUri ?: return@TextButton
                         val pass = backupPass
@@ -530,7 +632,7 @@ fun SettingsScreen(onBack: () -> Unit) {
                         }
                         backupPass = ""
                     }
-                }) { Text(if (backupMode == "export") "Continue" else "Restore") }
+                }) { Text(when (backupMode) { "export" -> "Continue"; "sync-push" -> "Push"; "sync-pull" -> "Pull & restore"; else -> "Restore" }) }
             },
             dismissButton = { TextButton(onClick = { showBackup = false; backupPass = "" }) { Text("Cancel") } }
         )

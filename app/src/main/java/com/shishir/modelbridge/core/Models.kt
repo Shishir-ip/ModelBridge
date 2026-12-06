@@ -3,8 +3,8 @@ package com.shishir.modelbridge.core
 import kotlinx.serialization.Serializable
 import java.util.UUID
 
-/** Wire protocol spoken by the upstream provider. */
-enum class Protocol { OPENAI, GEMINI, ANTHROPIC }
+/** Wire protocol spoken by the upstream provider. LOCAL = on-device model, no network. */
+enum class Protocol { OPENAI, GEMINI, ANTHROPIC, LOCAL }
 
 data class ProviderPreset(
     val id: String,
@@ -60,6 +60,9 @@ object Providers {
         ProviderPreset("github", "GitHub Models", Protocol.OPENAI,
             "https://models.inference.ai.azure.com", "gpt-4o-mini",
             "ghp_…", "https://github.com/settings/tokens"),
+        ProviderPreset("local", "On-device (offline)", Protocol.LOCAL,
+            "", "",
+            "No key needed", ""),
         ProviderPreset("custom", "Custom (OpenAI-compatible)", Protocol.OPENAI,
             "", "",
             "Any key", "")
@@ -142,7 +145,20 @@ data class AppSettings(
     val webhooks: List<WebhookTool> = emptyList(),
     val mcpServers: List<McpServer> = emptyList(),
     val schedules: List<ScheduledTask> = emptyList(),
-    val jankDiagnostics: Boolean = false
+    val jankDiagnostics: Boolean = false,
+    // ---- v1.7 ----
+    val language: String = "auto",         // auto | en | bn
+    val knowledgeUri: String = "",         // SAF tree URI of a user knowledge folder (RAG)
+    val autoSync: Boolean = false,         // push encrypted backup to GitHub after changes
+    val hfToken: String = ""               // optional HuggingFace token for license-gated models (Gemma)
+)
+
+/** A downloaded on-device model (file lives in filesDir/local_models). */
+@Serializable
+data class LocalModelEntry(
+    val id: String = "",
+    val enabled: Boolean = false,
+    val downloadedAt: Long = 0
 )
 
 @Serializable
@@ -304,5 +320,6 @@ data class PersistedState(
     val serverStarting: Boolean = false,
     val chatProjects: List<ChatProject> = emptyList(),
     val chatSessions: List<ChatSession> = emptyList(),
-    val agentSessions: List<AgentSession> = emptyList()
+    val agentSessions: List<AgentSession> = emptyList(),
+    val localModels: List<LocalModelEntry> = emptyList()
 )

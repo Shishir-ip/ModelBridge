@@ -137,7 +137,7 @@ class BridgeServer(port: Int) : NanoHTTPD(port) {
                         return errorResp(client, Response.Status.INTERNAL_ERROR, "Provider returned invalid JSON")
                     }
                     val canonicalResp = when (key.protocol()) {
-                        Protocol.OPENAI -> rewriteModel(upstreamJson, requestedModel)
+                        Protocol.OPENAI, Protocol.LOCAL -> rewriteModel(upstreamJson, requestedModel)
                         Protocol.GEMINI -> Translate.geminiRespToOpenAi(upstreamJson, requestedModel)
                         Protocol.ANTHROPIC -> Translate.anthropicRespToOpenAi(upstreamJson, requestedModel)
                     }
@@ -206,7 +206,7 @@ class BridgeServer(port: Int) : NanoHTTPD(port) {
                     if (data.isEmpty()) continue
                     val parsed = runCatching { json.parseToJsonElement(data).obj() }.getOrNull() ?: continue
                     when (key.protocol()) {
-                        Protocol.OPENAI -> emit(parsed)
+                        Protocol.OPENAI, Protocol.LOCAL -> emit(parsed)
                         Protocol.GEMINI -> Translate.geminiChunkToOpenAi(parsed, id, requestedModel)?.let { emit(it) }
                         Protocol.ANTHROPIC -> anthropicUp!!.onEvent(event, parsed).forEach { emit(it) }
                     }
@@ -315,6 +315,7 @@ class BridgeServer(port: Int) : NanoHTTPD(port) {
         val ids = linkedSetOf("modelbridge")
         s.profiles.filter { it.enabled }.forEach { if (it.exposedModel.isNotBlank()) ids.add(it.exposedModel) }
         s.keys.filter { it.enabled }.forEach { if (it.modelCode.isNotBlank()) ids.add(it.modelCode) }
+        s.localModels.filter { it.enabled && it.downloadedAt > 0 }.forEach { ids.add(it.id) }
         val data = buildJsonObject {
             put("object", "list")
             putJsonArray("data") {

@@ -18,7 +18,16 @@ object PptxGen {
         val bullets: List<String> = emptyList(),
         val text: String = "",
         val image: ByteArray? = null,
-        val imageIsJpeg: Boolean = false
+        val imageIsJpeg: Boolean = false,
+        val chart: Chart? = null
+    )
+
+    /** Native editable PowerPoint chart (bar / line / pie) with an embedded workbook. */
+    data class Chart(
+        val type: String = "bar",                 // bar | line | pie
+        val categories: List<String> = emptyList(),
+        val values: List<Double> = emptyList(),
+        val seriesName: String = "Value"
     )
 
     // 16:9 slide, EMU (914400 per inch)
@@ -103,14 +112,73 @@ object PptxGen {
     private fun bg(color: String): String =
         "<p:bg><p:bgPr><a:solidFill><a:srgbClr val=\"$color\"/></a:solidFill><a:effectLst/></p:bgPr></p:bg>"
 
+    // ---------------- native charts ----------------
+
+    private const val CNS = "xmlns:c=\"http://schemas.openxmlformats.org/drawingml/2006/chart\""
+
+    private fun chartFrame(id: Int, x: Long, y: Long, cx: Long, cy: Long, relId: String): String =
+        "<p:graphicFrame><p:nvGraphicFramePr><p:cNvPr id=\"$id\" name=\"Chart\"/><p:cNvGraphicFramePr/><p:nvPr/></p:nvGraphicFramePr>" +
+        "<p:xfrm><a:off x=\"$x\" y=\"$y\"/><a:ext cx=\"$cx\" cy=\"$cy\"/></p:xfrm>" +
+        "<a:graphic><a:graphicData uri=\"http://schemas.openxmlformats.org/drawingml/2006/chart\">" +
+        "<c:chart $CNS xmlns:r=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships\" r:id=\"$relId\"/>" +
+        "</a:graphicData></a:graphic></p:graphicFrame>"
+
+    /** Valid DrawingML chart with cached data + formula refs to the embedded workbook. */
+    fun chartXml(ch: Chart): String {
+        val n = minOf(ch.categories.size, ch.values.size)
+        val cats = ch.categories.take(n)
+        val vals = ch.values.take(n)
+        val catPts = cats.mapIndexed { i, c -> "<c:pt idx=\"$i\"><c:v>${xml(c)}</c:v></c:pt>" }.joinToString("")
+        val valPts = vals.mapIndexed { i, v -> "<c:pt idx=\"$i\"><c:v>$v</c:v></c:pt>" }.joinToString("")
+        val isPie = ch.type.lowercase() == "pie"
+        // Pie slices need explicit per-point fills — varyColors alone renders no fill
+        // in some PowerPoint versions. Cycle the theme accent palette.
+        val palette = listOf("3B82F6", "10B981", "F59E0B", "EF4444", "8B5CF6", "06B6D4")
+        val dPts = if (isPie) (0 until n).joinToString("") { i ->
+            "<c:dPt><c:idx val=\"$i\"/><c:bubble3D val=\"0\"/><c:spPr>" +
+            "<a:solidFill><a:srgbClr val=\"${palette[i % palette.size]}\"/></a:solidFill><a:ln><a:noFill/></a:ln></c:spPr></c:dPt>"
+        } else ""
+        // Series-level fill guarantees visible slices; per-point dPt fills give each
+        // slice its own accent color (PowerPoint versions that ignore dPt still show
+        // a solid pie instead of an invisible one).
+        val spPr = "<c:spPr><a:solidFill><a:srgbClr val=\"3B82F6\"/></a:solidFill><a:ln><a:noFill/></a:ln></c:spPr>"
+        val ser = "<c:ser><c:idx val=\"0\"/><c:order val=\"0\"/><c:tx><c:v>${xml(ch.seriesName)}</c:v></c:tx>" +
+            spPr + dPts +
+            "<c:cat><c:strRef><c:f>Sheet1!\$A\$2:\$A\$${n + 1}</c:f><c:strCache><c:ptCount val=\"$n\"/>$catPts</c:strCache></c:strRef></c:cat>" +
+            "<c:val><c:numRef><c:f>Sheet1!\$B\$2:\$B\$${n + 1}</c:f><c:numCache><c:formatCode>General</c:formatCode><c:ptCount val=\"$n\"/>$valPts</c:numCache></c:numRef></c:val></c:ser>"
+        val axes = "<c:axId val=\"111111111\"/><c:axId val=\"222222222\"/>"
+        val catAx = "<c:catAx><c:axId val=\"111111111\"/><c:scaling><c:orientation val=\"minMax\"/></c:scaling><c:delete val=\"0\"/><c:axPos val=\"b\"/><c:crossAx val=\"222222222\"/></c:catAx>"
+        val valAx = "<c:valAx><c:axId val=\"222222222\"/><c:scaling><c:orientation val=\"minMax\"/></c:scaling><c:delete val=\"0\"/><c:axPos val=\"l\"/><c:majorGridlines/><c:crossAx val=\"111111111\"/></c:valAx>"
+        val plot = when (ch.type.lowercase()) {
+            "pie" -> "<c:pieChart><c:varyColors val=\"1\"/>$ser" +
+                "<c:dLbls><c:showLegendKey val=\"0\"/><c:showVal val=\"0\"/><c:showCatName val=\"1\"/><c:showSerName val=\"0\"/><c:showPercent val=\"1\"/><c:showBubbleSize val=\"0\"/></c:dLbls></c:pieChart>"
+            "line" -> "<c:lineChart><c:grouping val=\"standard\"/><c:varyColors val=\"0\"/>$ser<c:marker val=\"1\"/>$axes</c:lineChart>$catAx$valAx"
+            else -> "<c:barChart><c:barDir val=\"col\"/><c:grouping val=\"clustered\"/><c:varyColors val=\"0\"/>$ser<c:gapWidth val=\"60\"/>$axes</c:barChart>$catAx$valAx"
+        }
+        return "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>" +
+            "<c:chartSpace $CNS xmlns:a=\"http://schemas.openxmlformats.org/drawingml/2006/main\" " +
+            "xmlns:r=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships\">" +
+            "<c:chart><c:autoTitleDeleted val=\"1\"/><c:plotArea><c:layout/>$plot</c:plotArea>" +
+            "<c:legend><c:legendPos val=\"b\"/><c:overlay val=\"0\"/></c:legend><c:plotVisOnly val=\"1\"/></c:chart>" +
+            "<c:externalData r:id=\"rId1\"><c:autoUpdate val=\"0\"/></c:externalData></c:chartSpace>"
+    }
+
+    /** Minimal workbook backing the chart so PowerPoint can edit the data natively. */
+    fun chartWorkbook(ch: Chart): ByteArray {
+        val n = minOf(ch.categories.size, ch.values.size)
+        val rows = mutableListOf(listOf("Category", ch.seriesName))
+        for (i in 0 until n) rows.add(listOf(ch.categories[i], ch.values[i].toString()))
+        return DocsX.xlsx(listOf("Sheet1" to rows))
+    }
+
     private const val TREE_OPEN = "<p:spTree><p:nvGrpSpPr><p:cNvPr id=\"1\" name=\"\"/><p:cNvGrpSpPr/><p:nvPr/></p:nvGrpSpPr>" +
         "<p:grpSpPr><a:xfrm><a:off x=\"0\" y=\"0\"/><a:ext cx=\"0\" cy=\"0\"/><a:chOff x=\"0\" y=\"0\"/><a:chExt cx=\"0\" cy=\"0\"/></a:xfrm></p:grpSpPr>"
 
     // ---------------- slide rendering ----------------
 
-    private fun slideXml(s: Slide, hasImageRel: Boolean): String {
-        val isTitle = s.subtitle.isNotBlank() && s.bullets.isEmpty() && s.text.isBlank() && s.image == null
-        val isSection = !isTitle && s.bullets.isEmpty() && s.text.isBlank() && s.image == null
+    private fun slideXml(s: Slide, hasImageRel: Boolean, hasChartRel: Boolean = false): String {
+        val isTitle = s.subtitle.isNotBlank() && s.bullets.isEmpty() && s.text.isBlank() && s.image == null && s.chart == null
+        val isSection = !isTitle && s.bullets.isEmpty() && s.text.isBlank() && s.image == null && s.chart == null
         val body = StringBuilder()
         var id = 2
         when {
@@ -132,7 +200,8 @@ object PptxGen {
                     para(DocGen.plain(s.title), 2600, true, "111113", false)))
                 body.append(rect(id++, M, 1380000, 900000, 45000, "3B82F6"))
                 val hasText = s.bullets.isNotEmpty() || s.text.isNotBlank()
-                val textW = if (s.image != null && hasText) 5300000L else W - 2 * M
+                val hasVisual = s.image != null || s.chart != null
+                val textW = if (hasVisual && hasText) 5300000L else W - 2 * M
                 if (s.bullets.isNotEmpty()) {
                     val paras = s.bullets.joinToString("") { para(DocGen.plain(it), 1700, false, "27272A", true, spaceBefore = 700) }
                     body.append(textBox(id++, "Body", M, 1700000, textW, H - 1700000 - M, paras))
@@ -150,6 +219,13 @@ object PptxGen {
                     val (w, h) = (dims ?: (4 to 3))
                     val f = fit(w, h, boxX, boxY, boxW, boxH)
                     body.append(picture(id++, f[0], f[1], f[2], f[3], "rId2"))
+                }
+                if (s.chart != null && hasChartRel) {
+                    val boxX = if (hasText) 6300000L else M
+                    val boxW = if (hasText) W - M - 6300000L else W - 2 * M
+                    val boxY = if (hasText) 1700000L else 1650000L
+                    val boxH = H - boxY - M
+                    body.append(chartFrame(id++, boxX, boxY, boxW, boxH, "rId3"))
                 }
             }
         }
@@ -177,6 +253,8 @@ object PptxGen {
             val presRels = StringBuilder()
             var mediaCount = 0
             val mediaExt = mutableMapOf<Int, String>()   // slide index -> ext
+            var chartCount = 0
+            val chartIdx = mutableMapOf<Int, Int>()      // slide index -> chart number
 
             for (i in 0 until n) {
                 overrides.append("<Override PartName=\"/ppt/slides/slide${i + 1}.xml\" ContentType=\"application/vnd.openxmlformats-officedocument.presentationml.slide+xml\"/>")
@@ -189,6 +267,18 @@ object PptxGen {
                     mediaExt[i] = ext
                     entryBytes("ppt/media/image$mediaCount.$ext", img)
                 }
+                val ch = slides[i].chart
+                if (ch != null && ch.categories.isNotEmpty() && ch.values.isNotEmpty()) {
+                    chartCount++
+                    chartIdx[i] = chartCount
+                    overrides.append("<Override PartName=\"/ppt/charts/chart$chartCount.xml\" ContentType=\"application/vnd.openxmlformats-officedocument.drawingml.chart+xml\"/>")
+                    entry("ppt/charts/chart$chartCount.xml", chartXml(ch))
+                    entryBytes("ppt/embeddings/chart$chartCount.xlsx", chartWorkbook(ch))
+                    entry("ppt/charts/_rels/chart$chartCount.xml.rels", "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>" +
+                        "<Relationships xmlns=\"http://schemas.openxmlformats.org/package/2006/relationships\">" +
+                        "<Relationship Id=\"rId1\" Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/package\" Target=\"../embeddings/chart$chartCount.xlsx\"/>" +
+                        "</Relationships>")
+                }
             }
 
             entry("[Content_Types].xml", "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>" +
@@ -197,6 +287,7 @@ object PptxGen {
                 "<Default Extension=\"xml\" ContentType=\"application/xml\"/>" +
                 "<Default Extension=\"png\" ContentType=\"image/png\"/>" +
                 "<Default Extension=\"jpeg\" ContentType=\"image/jpeg\"/>" +
+                "<Default Extension=\"xlsx\" ContentType=\"application/vnd.openxmlformats-officedocument.spreadsheetml.sheet\"/>" +
                 "<Override PartName=\"/ppt/presentation.xml\" ContentType=\"application/vnd.openxmlformats-officedocument.presentationml.presentation.main+xml\"/>" +
                 "<Override PartName=\"/ppt/slideMasters/slideMaster1.xml\" ContentType=\"application/vnd.openxmlformats-officedocument.presentationml.slideMaster+xml\"/>" +
                 "<Override PartName=\"/ppt/slideLayouts/slideLayout1.xml\" ContentType=\"application/vnd.openxmlformats-officedocument.presentationml.slideLayout+xml\"/>" +
@@ -257,13 +348,16 @@ object PptxGen {
                 val ext = mediaExt[i]
                 val hasImg = ext != null
                 if (hasImg) mediaIdx++
-                entry("ppt/slides/slide${i + 1}.xml", slideXml(slides[i], hasImg))
+                val ci = chartIdx[i]
+                entry("ppt/slides/slide${i + 1}.xml", slideXml(slides[i], hasImg, ci != null))
                 val imgRel = if (hasImg)
                     "<Relationship Id=\"rId2\" Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/image\" Target=\"../media/image$mediaIdx.$ext\"/>" else ""
+                val chartRel = if (ci != null)
+                    "<Relationship Id=\"rId3\" Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/chart\" Target=\"../charts/chart$ci.xml\"/>" else ""
                 entry("ppt/slides/_rels/slide${i + 1}.xml.rels", "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>" +
                     "<Relationships xmlns=\"http://schemas.openxmlformats.org/package/2006/relationships\">" +
                     "<Relationship Id=\"rId1\" Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/slideLayout\" Target=\"../slideLayouts/slideLayout1.xml\"/>" +
-                    imgRel + "</Relationships>")
+                    imgRel + chartRel + "</Relationships>")
             }
         }
         return bos.toByteArray()

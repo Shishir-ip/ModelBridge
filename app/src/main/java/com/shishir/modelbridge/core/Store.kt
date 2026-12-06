@@ -133,6 +133,25 @@ object Store {
     // ---- Settings ----
     fun updateSettings(block: (AppSettings) -> AppSettings) = mutate { it.copy(settings = block(it.settings)) }
 
+    // ---- On-device models ----
+    /** True when at least one cloud key OR one downloaded+enabled local model can answer. */
+    fun hasUsableKey(s: PersistedState = state.value): Boolean =
+        s.keys.any { it.enabled && it.apiKey.isNotBlank() } ||
+            s.localModels.any { it.enabled && it.downloadedAt > 0 }
+
+    fun setLocalModel(id: String, enabled: Boolean? = null, downloaded: Boolean? = null) = mutate { s ->
+        val cur = s.localModels.firstOrNull { it.id == id } ?: LocalModelEntry(id = id)
+        val next = cur.copy(
+            enabled = enabled ?: cur.enabled,
+            downloadedAt = when (downloaded) { true -> System.currentTimeMillis(); false -> 0; null -> cur.downloadedAt }
+        )
+        val list = if (s.localModels.any { it.id == id }) s.localModels.map { if (it.id == id) next else it }
+                   else s.localModels + next
+        s.copy(localModels = list)
+    }
+
+    fun removeLocalModel(id: String) = mutate { s -> s.copy(localModels = s.localModels.filterNot { it.id == id }) }
+
     fun setServerRunning(running: Boolean) = mutate { it.copy(serverRunning = running, serverStarting = false) }
 
     fun setServerStarting(starting: Boolean) = mutate { it.copy(serverStarting = starting) }

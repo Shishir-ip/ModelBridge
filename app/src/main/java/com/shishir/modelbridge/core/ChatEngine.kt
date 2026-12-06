@@ -121,7 +121,7 @@ class ChatEngine {
                     if (data.isEmpty()) continue
                     val parsed = runCatching { json.parseToJsonElement(data).obj() }.getOrNull() ?: continue
                     val chunks = when (key.protocol()) {
-                        Protocol.OPENAI -> listOf(parsed)
+                        Protocol.OPENAI, Protocol.LOCAL -> listOf(parsed)
                         Protocol.GEMINI -> listOfNotNull(Translate.geminiChunkToOpenAi(parsed, id, key.effectiveModel()))
                         Protocol.ANTHROPIC -> anthropicUp!!.onEvent(event, parsed)
                     }

@@ -175,37 +175,37 @@ fun AppRoot() {
                             selected = route == "home",
                             onClick = { haptic(HapticFeedbackType.TextHandleMove); route = "home" },
                             icon = { Icon(Icons.Rounded.Home, "Home") },
-                            label = { Text("Home", fontSize = 11.sp) }
+                            label = { Text(t("Home", "হোম"), fontSize = 11.sp) }
                         )
                         NavigationBarItem(
                             selected = route == "chat",
                             onClick = { haptic(HapticFeedbackType.TextHandleMove); route = "chat" },
                             icon = { Icon(Icons.Rounded.Chat, "Chat") },
-                            label = { Text("Chat", fontSize = 11.sp) }
+                            label = { Text(t("Chat", "চ্যাট"), fontSize = 11.sp) }
                         )
                         NavigationBarItem(
                             selected = route == "agent",
                             onClick = { haptic(HapticFeedbackType.TextHandleMove); route = "agent" },
                             icon = { Icon(Icons.Rounded.SmartToy, "Agent") },
-                            label = { Text("Agent", fontSize = 11.sp) }
+                            label = { Text(t("Agent", "এজেন্ট"), fontSize = 11.sp) }
                         )
                         NavigationBarItem(
                             selected = route == "keys",
                             onClick = { haptic(HapticFeedbackType.TextHandleMove); route = "keys" },
                             icon = { Icon(Icons.Rounded.Key, "Keys") },
-                            label = { Text("Keys", fontSize = 11.sp) }
+                            label = { Text(t("Keys", "কী"), fontSize = 11.sp) }
                         )
                         NavigationBarItem(
                             selected = route == "profiles",
                             onClick = { haptic(HapticFeedbackType.TextHandleMove); route = "profiles" },
                             icon = { Icon(Icons.Rounded.Tune, "Profiles") },
-                            label = { Text("Profiles", fontSize = 11.sp) }
+                            label = { Text(t("Profiles", "প্রোফাইল"), fontSize = 11.sp) }
                         )
                         NavigationBarItem(
                             selected = route == "activity",
                             onClick = { haptic(HapticFeedbackType.TextHandleMove); route = "activity" },
                             icon = { Icon(Icons.Rounded.Bolt, "Activity") },
-                            label = { Text("Activity", fontSize = 11.sp) }
+                            label = { Text(t("Activity", "অ্যাক্টিভিটি"), fontSize = 11.sp) }
                         )
                     }
                 }
@@ -238,9 +238,10 @@ fun AppRoot() {
                         "keys" -> KeysScreen()
                         "profiles" -> ProfilesScreen()
                         "activity" -> ActivityScreen()
-                        "settings" -> SettingsScreen(onBack = { route = "home" })
+                        "settings" -> SettingsScreen(onBack = { route = "home" }, onOpenModels = { route = "models" })
                         "about" -> AboutScreen(onBack = { route = "home" })
                         "playground" -> PlaygroundScreen(onBack = { route = "home" })
+                        "models" -> ModelsScreen(onBack = { route = "settings" })
                     }
                 }
             }

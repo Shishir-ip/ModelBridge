@@ -14,6 +14,8 @@ object Routing {
         }
         val m = k.effectiveModel().lowercase()
         val p = k.providerId
+        // On-device models are text-only chat (no vision/image/embeddings).
+        if (p == "local") return setOf(Need.CHAT)
         val out = mutableSetOf(Need.CHAT)
         val vision = when {
             p == "gemini" -> true

@@ -50,6 +50,7 @@ Clean black & white Material 3 design with the Inter type system · light / dark
 - **One local endpoint** — Start/Stop toggle, copy-ready Base URL + Local API Key
 - **Smart port handling** — if the port is busy (`EADDRINUSE`), ModelBridge automatically binds the next free port and updates the URL; manual port change in Settings restarts the server instantly
 - **Built-in AI chat** — chat with your keys right in the app: Auto mode with the same zero-interruption failover, or pick one exact key; projects, saved sessions, resume where you left off, regenerate, system prompts
+- **On-device models (offline AI)** — download open-source LLMs (SmolLM, Qwen, DeepSeek, Gemma) that run **entirely on your phone** via MediaPipe/LiteRT — no internet, no API key. ModelBridge detects your RAM/chipset and recommends a compatible model; downloaded models join the normal key rotation, so chat/agent/server keep working even when every cloud key is exhausted
 - **Agent mode (agentic IDE)** — give it a task and it plans, searches the web, writes & edits real project files, generates PDF/DOCX/PPTX/TXT documents, creates & fetches images, previews HTML, and can compile a signed Android APK via GitHub Actions — rotating keys automatically when limits hit
 - **Rich chat rendering** — full Markdown, syntax-highlighted code with copy, LaTeX math (MathJax), tables, and one-tap **Run** for HTML blocks in a live preview — all rendered offline
 - **Attachments in Chat & Agent** — tap **+** to add photos (vision models) or text-based files (code, txt, md, json, csv…); agent attachments are copied into the workspace so its tools can read/edit them
@@ -74,6 +75,8 @@ Clean black & white Material 3 design with the Inter type system · light / dark
 - **API playground** — send a test request to your own server in-app and inspect the raw response
 - **Android integration** — share-sheet target (share text/images/links straight into Chat or Agent), home-screen server widget, app shortcuts, actionable notifications (key exhausted / build finished), quick-capture QS tile
 - **TTS** — read replies aloud with the system voice
+- **Encrypted cloud sync** — optionally sync your encrypted backup to a **private repo in your own GitHub** so keys/chats/settings follow you to a new phone (Settings → Security & backup → Cloud sync); nothing is stored on any third-party server
+- **Bengali + English** — full UI localization (Settings → Appearance → Language: auto / English / বাংলা)
 - **Test button** — verify any key + model straight from the vault
 
 ## Setup (2 minutes)
@@ -100,16 +103,29 @@ The **Chat** tab is a full AI chat client powered by the same key vault:
 - **Attachments** — the **+** button adds images (sent to vision-capable models) or text-based files (inlined into the prompt). Up to 4 per message.
 - **Voice typing** — tap the mic, speak, then **stop** to insert the text or **send** to fire it straight into the chat. Uses the same mechanism as [OmniScribe](https://github.com/Shishir-ip/OmniScribe): an anonymous ChatGPT transcribe session — any language, no API key. If that unofficial endpoint is unavailable, ModelBridge can fall back to Whisper on your Groq / OpenAI / Mistral keys (Settings → Voice typing).
 
+## On-device models — offline AI that never runs out
+
+**Settings → On-device models** is a model hub for open-source LLMs that run **100% on your phone** (MediaPipe / LiteRT inference) — no internet, no API key, no per-token cost.
+
+- **Hardware-aware recommendations** — ModelBridge reads your RAM and chipset and marks each model *Recommended*, *Compatible* or *Too heavy for this device*, so you download one that will actually run well.
+- **A catalog for every phone** — from **SmolLM 135M** (~167 MB, budget phones) and **Qwen2.5 0.5B** (~547 MB) up to **Qwen2.5 1.5B**, **DeepSeek-R1-Distill 1.5B** and **Gemma** variants for flagship devices. Each card lists size, RAM need, strengths and what it's good for.
+- **One-tap download with progress** — models download in the background with a live progress bar and can be cancelled. Ungated models (SmolLM, Qwen, DeepSeek) need **no account**; license-gated Gemma models accept an optional Hugging Face token you paste once.
+- **Use them like normal keys** — enable a downloaded model and it joins the same failover rotation as your cloud keys. Chat, Agent and the local server all work with it; when every cloud key is exhausted, the on-device model keeps answering. Toggle any model on/off or delete it to reclaim space.
+- **Honest limits** — small on-device models are great for quick answers, drafting and offline fallback, but they're not as capable as large cloud models, and long conversations are automatically trimmed to fit their context window.
+
 ## Agent mode — an agentic IDE in your pocket
 
 The **Agent** tab works like Codex / Claude Code: you give it a task in plain language and it autonomously plans, acts, and delivers — using your key vault with the same zero-interruption failover.
 
-- **Tool loop** — the agent calls real tools step by step: `set_plan`, `web_search`, `web_fetch`, `write_file`, `edit_file`, `read_file`, `list_files`, `delete_file`, `make_pdf`, `make_docx`, `make_pptx`, `make_xlsx`, `make_csv`, `make_epub`, `fetch_image`, `generate_image`, `run_js`, `search_workspace`, `github_build`, `github_release`, `github_pages`, plus your own **MCP servers** and **custom webhook tools**. Every call shows as an expandable card with its arguments and result, plus a live plan checklist. Generated/downloaded images preview inline.
+- **Tool loop** — the agent calls real tools step by step: `set_plan`, `web_search`, `web_fetch`, `browse_page`, `write_file`, `edit_file`, `read_file`, `list_files`, `delete_file`, `make_pdf`, `make_docx`, `make_pptx`, `make_xlsx`, `make_csv`, `make_epub`, `fetch_image`, `generate_image`, `run_js`, `run_python`, `test_html`, `search_workspace`, `search_knowledge`, `parallel_tasks`, `github_build`, `github_release`, `github_pages`, plus your own **MCP servers** and **custom webhook tools**. Every call shows as an expandable card with its arguments and result, plus a live plan checklist. Generated/downloaded images preview inline.
 - **Same composer as Chat** — **+** attachments (photos go to vision models *and* into the workspace; text files are copied in for `read_file`/`edit_file`), mic with the live visualizer, and copy/regenerate icons under replies.
-- **Web research** — `web_search` (DuckDuckGo, no key needed) and `web_fetch` (readable text extraction) run as background HTTP calls; no browser pops up.
+- **Web research** — `web_search` (DuckDuckGo, no key needed) and `web_fetch` (readable text extraction) run as background HTTP calls; no browser pops up. For JavaScript-heavy sites, `browse_page` renders the page in a real browser engine and returns the visible text.
+- **Self-testing** — after writing HTML/JS the agent runs `test_html` in a real browser engine, reads the console errors, and fixes them before declaring the task done.
+- **Parallel sub-agents** — `parallel_tasks` splits independent work (e.g. research several topics) into 2–4 concurrent workers, each on its own key, and merges the results — faster and spreads load across your free tiers.
+- **Your knowledge base (RAG)** — point the agent at a folder of your notes/docs (Settings → Agent → Knowledge folder); `search_knowledge` searches it plus the workspace so answers can draw on *your* documents.
 - **Real files on your phone** — projects are created/edited in a workspace you can browse in-app (syntax-highlighted viewer with image preview), export per-file or as a **whole-project ZIP**, or share. Any text-based type works: code, CSV, JSON, SVG, HTML, YAML, SQL, scripts…
 - **Documents, fully on-device** — ask for *"a paper on Bangladesh rivers in PDF"* and it researches, writes, and generates a real formatted **PDF** (Android `PdfDocument`), **DOCX** (valid Word XML), or **TXT/Markdown** — no cloud build needed.
-- **PowerPoint with pictures** — *"make a 10-slide presentation on Bangladesh rivers with photos"*: the agent researches, downloads real photos (`fetch_image`) or creates artwork (`generate_image`), then builds a valid **PPTX** (`make_pptx`) with title/section/content layouts and embedded images. Opens in PowerPoint, WPS and Google Slides.
+- **PowerPoint with pictures & charts** — *"make a 10-slide presentation on Bangladesh rivers with photos"*: the agent researches, downloads real photos (`fetch_image`) or creates artwork (`generate_image`), then builds a valid **PPTX** (`make_pptx`) with title/section/content layouts, embedded images, and **native editable bar/line/pie charts**. Opens in PowerPoint, WPS and Google Slides.
 - **Live HTML preview** — generated web projects run in the built-in WebView.
 - **Signed APK builds** — for *"build me an Android app"*, the agent writes the whole project, pushes it to a private GitHub repo, and triggers a **GitHub Actions** workflow that compiles and signs the APK; ModelBridge polls, downloads the artifact, and pops the installer. One-time setup: **Settings → Agent → Connect GitHub** with a classic token (`repo` + `workflow` scopes). The token is verified on connect (account + scopes) and the connection stays active until you press Disconnect.
 - **Reliable cloud pipeline** — the CI workflow is fully managed by ModelBridge (agent-written workflows are ignored): it uses the runner's preinstalled Android SDK instead of the broken `setup-android` action, accepts SDK licenses so Gradle auto-fetches anything missing, retries environment failures once automatically, and returns GitHub's real compiler error annotations so the agent can fix code errors itself instead of guessing.
@@ -117,7 +133,7 @@ The **Agent** tab works like Codex / Claude Code: you give it a task in plain la
 - **Key rotation mid-task** — if a key hits its rate limit while the agent is thinking or writing, it switches to the next key (even cross-provider) and keeps going. The answer badge shows which key responded and how many switches happened.
 - **Spreadsheets & e-books** — `make_xlsx` / `make_csv` produce real Excel-compatible workbooks; `make_epub` produces valid EPUB 3 e-books. The office suite (PDF, DOCX, PPTX, XLSX, EPUB) is complete, all generated on-device.
 - **Checkpoints & undo** — every file edit snapshots the workspace; open **⋮ → Checkpoints / undo** to review diffs and roll back any change.
-- **Runs JavaScript** — `run_js` executes code in a sandboxed WebView so the agent can actually test logic it writes, not just write it.
+- **Runs JavaScript & Python** — `run_js` executes code in a sandboxed WebView and `run_python` runs Python 3.11 (stdlib) on-device, so the agent can actually test logic, algorithms and data processing it writes — not just write it.
 - **Project memory & search** — a per-workspace `AGENTS.md` memory file is read every run so the agent remembers your stack and conventions; `search_workspace` gives it keyword search across all project files.
 - **MCP & webhook tools** — connect external MCP servers (Settings → Agent) and the agent discovers and calls their tools; define custom webhook tools (name + URL + schema) to orchestrate your own scripts/APIs.
 - **Scheduled tasks** — "every morning at 8, research AI news and make a PDF brief": create recurring agent tasks in Settings; they run via WorkManager even when the app is closed.
@@ -126,8 +142,8 @@ The **Agent** tab works like Codex / Claude Code: you give it a task in plain la
 
 | Task | Needs GitHub? |
 |---|---|
-| Documents (PDF/DOCX/PPTX/XLSX/CSV/EPUB/TXT/MD), images, web projects, research, file editing, JS execution | No |
-| Compiling a signed Android APK, releases, GitHub Pages deploy | Yes (one-time token) |
+| Documents (PDF/DOCX/PPTX/XLSX/CSV/EPUB/TXT/MD), images, web projects, research, file editing, JS/Python execution, on-device models | No |
+| Compiling a signed Android APK, releases, GitHub Pages deploy, encrypted cloud sync | Yes (one-time token) |
 
 ## Use it in your IDE
 
