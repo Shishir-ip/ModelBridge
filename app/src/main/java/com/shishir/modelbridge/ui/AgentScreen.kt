@@ -16,7 +16,14 @@ import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -109,13 +116,15 @@ fun AgentScreen(onOpenKeys: () -> Unit, onOpenSettings: () -> Unit) {
         }
     }
     val session = state.agentSessions.firstOrNull { it.id == openId }
+    val haptic = mbHaptic()
     // System back inside a session returns to the Agent list, not Home.
-    BackHandler(openId != null) { openId = null }
+    BackHandler(openId != null) {
+        haptic(HapticFeedbackType.TextHandleMove)
+        openId = null
+    }
     BoxWithConstraints(Modifier.fillMaxSize()) {
         val wide = maxWidth >= 840.dp
-        if (session == null) {
-            AgentListView(onOpen = { openId = it }, onOpenKeys = onOpenKeys)
-        } else if (wide) {
+        if (wide && session != null) {
             Row(Modifier.fillMaxSize()) {
                 Box(Modifier.weight(0.36f).fillMaxHeight()) {
                     AgentListView(onOpen = { openId = it }, onOpenKeys = onOpenKeys)
@@ -126,7 +135,20 @@ fun AgentScreen(onOpenKeys: () -> Unit, onOpenSettings: () -> Unit) {
                 }
             }
         } else {
-            AgentSessionView(session, onBack = { openId = null }, onOpenKeys = onOpenKeys, onOpenSettings = onOpenSettings)
+            AnimatedContent(
+                targetState = session != null,
+                transitionSpec = {
+                    (slideInHorizontally(mbSpring()) { if (targetState) it / 6 else -it / 6 } + fadeIn(mbSpring()))
+                        .togetherWith(slideOutHorizontally(mbSpring()) { if (targetState) -it / 6 else it / 6 } + fadeOut(tween(140)))
+                },
+                label = "agentNav"
+            ) { open ->
+                if (open && session != null) {
+                    AgentSessionView(session, onBack = { openId = null }, onOpenKeys = onOpenKeys, onOpenSettings = onOpenSettings)
+                } else {
+                    AgentListView(onOpen = { openId = it }, onOpenKeys = onOpenKeys)
+                }
+            }
         }
     }
 }

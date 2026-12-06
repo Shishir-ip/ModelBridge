@@ -33,17 +33,27 @@ import kotlinx.coroutines.delay
 
 @Composable
 fun BridgeLogo(modifier: Modifier = Modifier, color: Color = MaterialTheme.colorScheme.onSurface) {
+    // Bridge arch + signal bars — same mark as the launcher / promo video.
     Canvas(modifier.size(30.dp)) {
         val w = size.width; val h = size.height
-        val stroke = w * 0.085f
-        val path = Path().apply {
-            moveTo(w * 0.26f, h * 0.62f)
-            cubicTo(w * 0.26f, h * 0.24f, w * 0.74f, h * 0.24f, w * 0.74f, h * 0.62f)
+        val stroke = w * 0.075f
+        val cap = StrokeCap.Round
+        val deckY = h * 0.80f
+        // Deck (baseline)
+        drawLine(color, Offset(w * 0.13f, deckY), Offset(w * 0.87f, deckY), stroke, cap)
+        // Towers
+        drawLine(color, Offset(w * 0.28f, deckY), Offset(w * 0.28f, h * 0.44f), stroke, cap)
+        drawLine(color, Offset(w * 0.72f, deckY), Offset(w * 0.72f, h * 0.44f), stroke, cap)
+        // Arch spanning the towers
+        val arch = Path().apply {
+            moveTo(w * 0.28f, h * 0.46f)
+            quadraticBezierTo(w * 0.50f, h * 0.16f, w * 0.72f, h * 0.46f)
         }
-        drawPath(path, color, style = Stroke(stroke, cap = StrokeCap.Round))
-        drawLine(color, Offset(w * 0.16f, h * 0.82f), Offset(w * 0.84f, h * 0.82f), stroke, StrokeCap.Round)
-        drawCircle(color, w * 0.105f, Offset(w * 0.26f, h * 0.62f))
-        drawCircle(color, w * 0.105f, Offset(w * 0.74f, h * 0.62f))
+        drawPath(arch, color, style = Stroke(stroke, cap = cap))
+        // Signal bars rising from the deck
+        drawLine(color, Offset(w * 0.40f, deckY), Offset(w * 0.40f, h * 0.62f), stroke, cap)
+        drawLine(color, Offset(w * 0.50f, deckY), Offset(w * 0.50f, h * 0.52f), stroke, cap)
+        drawLine(color, Offset(w * 0.60f, deckY), Offset(w * 0.60f, h * 0.62f), stroke, cap)
     }
 }
 
