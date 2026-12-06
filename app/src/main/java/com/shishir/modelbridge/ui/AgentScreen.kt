@@ -12,6 +12,7 @@ import android.webkit.WebSettings
 import android.webkit.WebView
 import android.webkit.WebViewClient
 import android.widget.Toast
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
@@ -108,6 +109,8 @@ fun AgentScreen(onOpenKeys: () -> Unit, onOpenSettings: () -> Unit) {
         }
     }
     val session = state.agentSessions.firstOrNull { it.id == openId }
+    // System back inside a session returns to the Agent list, not Home.
+    BackHandler(openId != null) { openId = null }
     BoxWithConstraints(Modifier.fillMaxSize()) {
         val wide = maxWidth >= 840.dp
         if (session == null) {

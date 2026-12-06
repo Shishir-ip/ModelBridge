@@ -2,18 +2,33 @@
 <vector xmlns:android="http://schemas.android.com/apk/res/android"
     android:width="108dp" android:height="108dp"
     android:viewportWidth="108" android:viewportHeight="108">
+    <!-- Bridge arch with signal bars — matches the promo-video mark -->
     <path
-        android:pathData="M34,64 C34,42 74,42 74,64"
-        android:strokeColor="#111113" android:strokeWidth="6.5" android:strokeLineCap="round"
+        android:pathData="M27.6,70.2 L80.4,70.2"
+        android:strokeColor="#FFFFFF" android:strokeWidth="3.6" android:strokeLineCap="round"
         android:fillColor="#00000000" />
     <path
-        android:pathData="M27,76 L81,76"
-        android:strokeColor="#111113" android:strokeWidth="6.5" android:strokeLineCap="round"
+        android:pathData="M35.52,70.2 L35.52,45.09"
+        android:strokeColor="#FFFFFF" android:strokeWidth="3.6" android:strokeLineCap="round"
         android:fillColor="#00000000" />
     <path
-        android:pathData="M34,64 m-7.5,0 a7.5,7.5 0 1,1 15,0 a7.5,7.5 0 1,1 -15,0"
-        android:fillColor="#111113" />
+        android:pathData="M72.48,70.2 L72.48,45.09"
+        android:strokeColor="#FFFFFF" android:strokeWidth="3.6" android:strokeLineCap="round"
+        android:fillColor="#00000000" />
     <path
-        android:pathData="M74,64 m-7.5,0 a7.5,7.5 0 1,1 15,0 a7.5,7.5 0 1,1 -15,0"
-        android:fillColor="#111113" />
+        android:pathData="M35.52,46.41 Q54,29.25 72.48,46.41"
+        android:strokeColor="#FFFFFF" android:strokeWidth="3.6" android:strokeLineCap="round"
+        android:fillColor="#00000000" />
+    <path
+        android:pathData="M43.44,70.2 L43.44,56.97"
+        android:strokeColor="#FFFFFF" android:strokeWidth="3.6" android:strokeLineCap="round"
+        android:fillColor="#00000000" />
+    <path
+        android:pathData="M54,70.2 L54,50.37"
+        android:strokeColor="#FFFFFF" android:strokeWidth="3.6" android:strokeLineCap="round"
+        android:fillColor="#00000000" />
+    <path
+        android:pathData="M64.56,70.2 L64.56,56.97"
+        android:strokeColor="#FFFFFF" android:strokeWidth="3.6" android:strokeLineCap="round"
+        android:fillColor="#00000000" />
 </vector>

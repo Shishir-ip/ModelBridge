@@ -15,3 +15,6 @@ keystore.properties
 .qwenwork-media-result-*.json
 .qoder-input-images/
 .tmp-verify/
+ModelBridge-promo-*.mp4
+ModelBridge-promo-*.mp3
+hs_err_pid*.log
