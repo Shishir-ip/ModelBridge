@@ -1,6 +1,7 @@
 package com.shishir.modelbridge.ui
 
 import androidx.compose.animation.animateContentSize
+import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.infiniteRepeatable
@@ -19,8 +20,12 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.draw.scale
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalClipboardManager
@@ -37,6 +42,33 @@ import kotlinx.coroutines.launch
 val CardShape = RoundedCornerShape(20.dp)
 val FieldShape = RoundedCornerShape(14.dp)
 
+/**
+ * Tonal card depth (#1): surface + hairline border, plus a faint top-edge highlight in dark
+ * mode so cards read as layered rather than flat. Shared by every card in the app.
+ */
+@Composable
+fun Modifier.mbCardSurface(shape: androidx.compose.ui.graphics.Shape = CardShape): Modifier {
+    val dark = MaterialTheme.colorScheme.background.luminance() < 0.5f
+    val surface = MaterialTheme.colorScheme.surface
+    val outline = MaterialTheme.colorScheme.outlineVariant
+    return this
+        .background(surface, shape)
+        .border(1.dp, outline, shape)
+        .drawWithContent {
+            drawContent()
+            if (dark) {
+                drawLine(
+                    brush = Brush.horizontalGradient(
+                        listOf(Color.Transparent, Color.White.copy(alpha = 0.07f), Color.Transparent)
+                    ),
+                    start = Offset(size.width * 0.12f, 1f),
+                    end = Offset(size.width * 0.88f, 1f),
+                    strokeWidth = 1.4f
+                )
+            }
+        }
+}
+
 @Composable
 fun mbHaptic(): (HapticFeedbackType) -> Unit {
     val haptic = LocalHapticFeedback.current
@@ -49,8 +81,7 @@ fun MbCard(modifier: Modifier = Modifier, content: @Composable ColumnScope.() ->
     Column(
         modifier = modifier
             .fillMaxWidth()
-            .background(MaterialTheme.colorScheme.surface, CardShape)
-            .border(1.dp, MaterialTheme.colorScheme.outlineVariant, CardShape)
+            .mbCardSurface()
             .padding(16.dp)
             .animateContentSize(),
         content = content
@@ -74,13 +105,26 @@ fun statusColor(status: String): Color = when (status) {
 
 @Composable
 fun StatusBadge(status: String, modifier: Modifier = Modifier) {
-    val c = statusColor(status)
+    val target = statusColor(status)
+    // color crossfades between states instead of snapping (#6)
+    val c by animateColorAsState(target, tween(320), label = "badgeColor")
+    val reduceMotion = LocalReduceMotion.current
+    val active = status == "Active"
+    // soft breathing halo behind the dot while Active
+    val glow = if (active && !reduceMotion) {
+        val tr = rememberInfiniteTransition(label = "badgeGlow")
+        val a by tr.animateFloat(0.35f, 0.9f, infiniteRepeatable(tween(1400), RepeatMode.Reverse), label = "a")
+        a
+    } else 0.6f
     Row(
         modifier.background(c.copy(alpha = 0.12f), RoundedCornerShape(50))
             .padding(horizontal = 10.dp, vertical = 4.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
-        Box(Modifier.size(6.dp).background(c, CircleShape))
+        Box(Modifier.size(10.dp), contentAlignment = Alignment.Center) {
+            if (active) Box(Modifier.size(10.dp).alpha(glow * 0.5f).background(c, CircleShape))
+            Box(Modifier.size(6.dp).background(c, CircleShape))
+        }
         Spacer(Modifier.width(6.dp))
         Text(status, color = c, fontSize = 11.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
     }
@@ -136,20 +180,34 @@ fun CopyField(label: String, value: String, modifier: Modifier = Modifier) {
 
 @Composable
 fun ProviderMark(name: String, modifier: Modifier = Modifier, size: Int = 40) {
-    Box(
-        modifier.size(size.dp).background(MaterialTheme.colorScheme.secondaryContainer, RoundedCornerShape((size / 3).dp)),
-        contentAlignment = Alignment.Center
-    ) {
-        Text(name.take(1).uppercase(), fontWeight = FontWeight.Bold,
-            fontSize = (size / 2.4).sp, color = MaterialTheme.colorScheme.onSecondaryContainer)
+    Box(modifier.size(size.dp)) {
+        Box(
+            Modifier.fillMaxSize().background(MaterialTheme.colorScheme.secondaryContainer, RoundedCornerShape((size / 3).dp)),
+            contentAlignment = Alignment.Center
+        ) {
+            Text(name.take(1).uppercase(), fontWeight = FontWeight.Bold,
+                fontSize = (size / 2.4).sp, color = MaterialTheme.colorScheme.onSecondaryContainer)
+        }
+        // provider brand dot (#3) — instant scannability across keys / activity
+        Box(
+            Modifier.align(Alignment.BottomEnd)
+                .size((size / 4).coerceAtLeast(8).dp)
+                .background(MaterialTheme.colorScheme.surface, CircleShape)
+                .padding(1.5.dp)
+                .background(providerColorByName(name), CircleShape)
+        )
     }
 }
 
 @Composable
 fun EmptyState(icon: ImageVector, title: String, subtitle: String, modifier: Modifier = Modifier) {
     Column(modifier.fillMaxWidth().padding(vertical = 40.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-        Box(Modifier.size(64.dp).background(MaterialTheme.colorScheme.surfaceVariant, CircleShape), contentAlignment = Alignment.Center) {
-            Icon(icon, null, Modifier.size(28.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
+        // large faint bridge mark gives the empty state personality (#5)
+        Box(contentAlignment = Alignment.Center) {
+            BridgeLogo(Modifier.size(96.dp), color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.16f))
+            Box(Modifier.size(56.dp).background(MaterialTheme.colorScheme.surfaceVariant, CircleShape), contentAlignment = Alignment.Center) {
+                Icon(icon, null, Modifier.size(26.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
         }
         Spacer(Modifier.height(14.dp))
         Text(title, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
@@ -190,9 +248,7 @@ fun MbField(
 @Composable
 fun StatCard(label: String, value: String, tint: Color, modifier: Modifier = Modifier) {
     Column(
-        modifier.background(MaterialTheme.colorScheme.surface, CardShape)
-            .border(1.dp, MaterialTheme.colorScheme.outlineVariant, CardShape)
-            .padding(14.dp)
+        modifier.mbCardSurface().padding(14.dp)
     ) {
         Text(value, fontSize = 22.sp, fontWeight = FontWeight.Bold, color = tint, maxLines = 1)
         Spacer(Modifier.height(2.dp))

@@ -22,8 +22,8 @@ android {
         applicationId = "com.shishir.modelbridge"
         minSdk = 26
         targetSdk = 35
-        versionCode = 15
-        versionName = "1.7.3"
+        versionCode = 16
+        versionName = "1.8.0"
         vectorDrawables.useSupportLibrary = true
         ndk { abiFilters += listOf("arm64-v8a", "armeabi-v7a", "x86_64") }
     }

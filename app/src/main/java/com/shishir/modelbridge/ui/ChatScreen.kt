@@ -28,6 +28,7 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.togetherWith
+import androidx.compose.animation.ExperimentalSharedTransitionApi
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.Image
@@ -95,6 +96,7 @@ private fun relTime(t: Long): String {
     }
 }
 
+@OptIn(ExperimentalSharedTransitionApi::class)
 @Composable
 fun ChatScreen(onOpenKeys: () -> Unit) {
     val state by Store.state.collectAsState()
@@ -102,9 +104,18 @@ fun ChatScreen(onOpenKeys: () -> Unit) {
     val session = state.chatSessions.find { it.id == openId }
     val haptic = mbHaptic()
 
-    BackHandler(openId != null) {
-        haptic(HapticFeedbackType.TextHandleMove)
-        openId = null
+    // Predictive back (#10): the conversation scales/shifts with the gesture progress,
+    // committing to the list on release and snapping back if the gesture is cancelled.
+    var backProgress by remember { mutableFloatStateOf(0f) }
+    androidx.activity.compose.PredictiveBackHandler(openId != null) { progress ->
+        try {
+            progress.collect { backProgress = it.progress }
+            haptic(HapticFeedbackType.TextHandleMove)
+            openId = null
+            backProgress = 0f
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            backProgress = 0f
+        }
     }
 
     BoxWithConstraints(Modifier.fillMaxSize()) {
@@ -120,18 +131,24 @@ fun ChatScreen(onOpenKeys: () -> Unit) {
                 }
             }
         } else {
-            AnimatedContent(
-                targetState = session != null,
-                transitionSpec = {
-                    (slideInHorizontally(mbSpring()) { if (targetState) it / 6 else -it / 6 } + fadeIn(mbSpring()))
-                        .togetherWith(slideOutHorizontally(mbSpring()) { if (targetState) -it / 6 else it / 6 } + fadeOut(tween(140)))
-                },
-                label = "chatNav"
-            ) { open ->
-                if (open && session != null) {
-                    ConversationView(session, onBack = { openId = null }, onOpenKeys = onOpenKeys)
-                } else {
-                    SessionListView(onOpen = { openId = it }, onOpenKeys = onOpenKeys)
+            androidx.compose.animation.SharedTransitionLayout {
+                val sts = this@SharedTransitionLayout
+                AnimatedContent(
+                    targetState = session != null,
+                    transitionSpec = {
+                        (slideInHorizontally(mbSpring()) { if (targetState) it / 6 else -it / 6 } + fadeIn(mbSpring()))
+                            .togetherWith(slideOutHorizontally(mbSpring()) { if (targetState) -it / 6 else it / 6 } + fadeOut(tween(140)))
+                    },
+                    label = "chatNav"
+                ) { open ->
+                    if (open && session != null) {
+                        ConversationView(session, onBack = { openId = null }, onOpenKeys = onOpenKeys,
+                            backProgress = backProgress, sharedTitleKey = "chat-title-${session.id}",
+                            sharedTransitionScope = sts, sharedScope = this@AnimatedContent)
+                    } else {
+                        SessionListView(onOpen = { openId = it }, onOpenKeys = onOpenKeys,
+                            sharedTransitionScope = sts, sharedScope = this@AnimatedContent)
+                    }
                 }
             }
         }
@@ -140,9 +157,14 @@ fun ChatScreen(onOpenKeys: () -> Unit) {
 
 // ================= Session list =================
 
-@OptIn(ExperimentalFoundationApi::class)
+@OptIn(ExperimentalFoundationApi::class, ExperimentalSharedTransitionApi::class)
 @Composable
-private fun SessionListView(onOpen: (String) -> Unit, onOpenKeys: () -> Unit) {
+private fun SessionListView(
+    onOpen: (String) -> Unit,
+    onOpenKeys: () -> Unit,
+    sharedTransitionScope: androidx.compose.animation.SharedTransitionScope? = null,
+    sharedScope: androidx.compose.animation.AnimatedVisibilityScope? = null
+) {
     val state by Store.state.collectAsState()
     val haptic = mbHaptic()
     var filterProject by remember { mutableStateOf<String?>(null) }
@@ -152,6 +174,8 @@ private fun SessionListView(onOpen: (String) -> Unit, onOpenKeys: () -> Unit) {
     var moveSession by remember { mutableStateOf<ChatSession?>(null) }
     var deleteSession by remember { mutableStateOf<ChatSession?>(null) }
     var query by remember { mutableStateOf("") }
+    val listState = androidx.compose.foundation.lazy.rememberLazyListState()
+    val collapsed by remember { derivedStateOf { listState.firstVisibleItemIndex > 0 || listState.firstVisibleItemScrollOffset > 8 } }
 
     val sessions = state.chatSessions
         .filter { filterProject == null || it.projectId == filterProject }
@@ -163,23 +187,23 @@ private fun SessionListView(onOpen: (String) -> Unit, onOpenKeys: () -> Unit) {
 
     Column(Modifier.fillMaxSize().padding(horizontal = 16.dp)) {
         Spacer(Modifier.height(12.dp))
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Text("Chat", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold,
-                modifier = Modifier.weight(1f))
-            IconButton(onClick = { haptic(HapticFeedbackType.TextHandleMove); showNewProject = true }) {
-                Icon(Icons.Rounded.CreateNewFolder, "New project", tint = MaterialTheme.colorScheme.onSurfaceVariant)
+        MbCollapsingHeader("Chat", "Your conversations", collapsed, actions = {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                IconButton(onClick = { haptic(HapticFeedbackType.TextHandleMove); showNewProject = true }) {
+                    Icon(Icons.Rounded.CreateNewFolder, "New project", tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+                Button(onClick = {
+                    haptic(HapticFeedbackType.LongPress)
+                    val s = ChatSession(projectId = filterProject ?: "")
+                    Store.upsertSession(s)
+                    onOpen(s.id)
+                }, shape = RoundedCornerShape(12.dp), contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp)) {
+                    Icon(Icons.Rounded.Add, null, Modifier.size(16.dp))
+                    Spacer(Modifier.width(6.dp))
+                    Text("New chat", fontSize = 13.sp)
+                }
             }
-            Button(onClick = {
-                haptic(HapticFeedbackType.LongPress)
-                val s = ChatSession(projectId = filterProject ?: "")
-                Store.upsertSession(s)
-                onOpen(s.id)
-            }, shape = RoundedCornerShape(12.dp), contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp)) {
-                Icon(Icons.Rounded.Add, null, Modifier.size(16.dp))
-                Spacer(Modifier.width(6.dp))
-                Text("New chat", fontSize = 13.sp)
-            }
-        }
+        })
         Spacer(Modifier.height(8.dp))
         MbField(query, { query = it }, "Search chats", placeholder = "Title or message text…",
             trailing = if (query.isNotEmpty()) ({
@@ -229,20 +253,23 @@ private fun SessionListView(onOpen: (String) -> Unit, onOpenKeys: () -> Unit) {
             EmptyState(Icons.Rounded.Chat, "No chats yet",
                 "Start a conversation with your API keys. Auto mode keeps working even when a key hits its limit.")
         } else {
-            LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxSize()) {
+            LazyColumn(state = listState, verticalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxSize()) {
                 items(sessions, key = { it.id }) { s ->
                     var menu by remember { mutableStateOf(false) }
                     val project = state.chatProjects.find { it.id == s.projectId }
                     val snippet = s.messages.lastOrNull { it.content.isNotBlank() }?.content
                         ?.replace(Regex("[#*`>\\[\\]]"), "")?.replace(Regex("\\s+"), " ")?.trim() ?: "No messages yet"
-                    MbCard(Modifier.combinedClickable(
-                        onClick = { haptic(HapticFeedbackType.TextHandleMove); onOpen(s.id) },
-                        onLongClick = { haptic(HapticFeedbackType.LongPress); menu = true }
-                    )) {
+                    MbCard(Modifier
+                        .animateItem(fadeInSpec = tween(240), fadeOutSpec = tween(180), placementSpec = mbSpring())
+                        .mbPress(haptic, onClick = { onOpen(s.id) }, onLongClick = { menu = true })
+                    ) {
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             Column(Modifier.weight(1f)) {
                                 Text(s.title, fontWeight = FontWeight.SemiBold, fontSize = 14.sp, maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis)
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = if (sharedTransitionScope != null && sharedScope != null)
+                                        with(sharedTransitionScope) { Modifier.sharedElement(rememberSharedContentState(key = "chat-title-${s.id}"), sharedScope) }
+                                    else Modifier)
                                 Spacer(Modifier.height(2.dp))
                                 Text(snippet, fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant,
                                     maxLines = 1, overflow = TextOverflow.Ellipsis)
@@ -397,10 +424,20 @@ private fun SessionListView(onOpen: (String) -> Unit, onOpenKeys: () -> Unit) {
 
 // ================= Conversation =================
 
+@OptIn(ExperimentalSharedTransitionApi::class)
 @Composable
-private fun ConversationView(session: ChatSession, onBack: () -> Unit, onOpenKeys: () -> Unit) {
+private fun ConversationView(
+    session: ChatSession,
+    onBack: () -> Unit,
+    onOpenKeys: () -> Unit,
+    backProgress: Float = 0f,
+    sharedTitleKey: String? = null,
+    sharedTransitionScope: androidx.compose.animation.SharedTransitionScope? = null,
+    sharedScope: androidx.compose.animation.AnimatedVisibilityScope? = null
+) {
     val context = LocalContext.current
     val haptic = mbHaptic()
+    val mbHaptics = rememberMbHaptics()
     val scope = rememberCoroutineScope()
     val clip = LocalClipboardManager.current
     val state by Store.state.collectAsState()
@@ -539,6 +576,12 @@ private fun ConversationView(session: ChatSession, onBack: () -> Unit, onOpenKey
             )
         }
         streaming = false; pending = false; engine = null; activeKey = ""
+        // haptic choreography (#17): error buzz, double-tap on a key switch, light tick otherwise
+        when {
+            error -> mbHaptics.error()
+            switches > 0 -> mbHaptics.doubleTap()
+            text.isNotEmpty() -> mbHaptics.tick()
+        }
         saveSession()
         render(force = true, final = true)
     }
@@ -777,14 +820,24 @@ private fun ConversationView(session: ChatSession, onBack: () -> Unit, onOpenKey
         render(force = true, final = !streaming)
     }
 
-    Column(Modifier.fillMaxSize().imePadding()) {
+    Column(Modifier.fillMaxSize().imePadding().graphicsLayer {
+        // predictive-back peek (#10): shrink + shift right with gesture progress
+        val p = backProgress
+        scaleX = 1f - 0.05f * p
+        scaleY = 1f - 0.05f * p
+        translationX = p * size.width * 0.10f
+        alpha = 1f - 0.12f * p
+    }) {
         // ---- top bar ----
         Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
             IconButton(onClick = { haptic(HapticFeedbackType.TextHandleMove); onBack() }) {
                 Icon(Icons.Rounded.ArrowBack, "Back")
             }
             Column(Modifier.weight(1f).clickable { showRename = true }) {
-                Text(title, fontWeight = FontWeight.SemiBold, fontSize = 15.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(title, fontWeight = FontWeight.SemiBold, fontSize = 15.sp, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                    modifier = if (sharedTitleKey != null && sharedTransitionScope != null && sharedScope != null)
+                        with(sharedTransitionScope) { Modifier.sharedElement(rememberSharedContentState(key = sharedTitleKey), sharedScope) }
+                    else Modifier)
                 val proj = state.chatProjects.find { it.id == session.projectId }
                 Text(
                     buildString {
@@ -1076,34 +1129,8 @@ private fun ConversationView(session: ChatSession, onBack: () -> Unit, onOpenKey
         }
     }
 
-    // ---- image lightbox with pinch zoom ----
-    lightbox?.let { src ->
-        Dialog(onDismissRequest = { lightbox = null }, properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)) {
-            Box(Modifier.fillMaxSize().background(androidx.compose.ui.graphics.Color.Black).systemBarsPadding()) {
-                var scale by remember { mutableStateOf(1f) }
-                var offset by remember { mutableStateOf(androidx.compose.ui.geometry.Offset.Zero) }
-                val zoomState = androidx.compose.foundation.gestures.rememberTransformableState { zoom, pan, _ ->
-                    scale = (scale * zoom).coerceIn(1f, 6f)
-                    offset = if (scale > 1f) offset + pan else androidx.compose.ui.geometry.Offset.Zero
-                }
-                val bmp = remember(src) {
-                    runCatching {
-                        val b64 = src.substringAfter("base64,", "")
-                        val bytes = Base64.decode(b64, Base64.DEFAULT)
-                        BitmapFactory.decodeByteArray(bytes, 0, bytes.size)?.asImageBitmap()
-                    }.getOrNull()
-                }
-                if (bmp != null) {
-                    Image(bmp, "Image", Modifier.fillMaxSize().padding(12.dp)
-                        .graphicsLayer { scaleX = scale; scaleY = scale; translationX = offset.x; translationY = offset.y }
-                        .transformable(zoomState), contentScale = ContentScale.Fit)
-                }
-                IconButton(onClick = { lightbox = null }, modifier = Modifier.align(Alignment.TopEnd).padding(8.dp)) {
-                    Icon(Icons.Rounded.Close, "Close", tint = androidx.compose.ui.graphics.Color.White)
-                }
-            }
-        }
-    }
+    // ---- image lightbox with pinch zoom (shared premium component) ----
+    lightbox?.let { src -> MbImageLightbox(src) { lightbox = null } }
 
     // ---- conversation branches ----
     if (showBranches) {

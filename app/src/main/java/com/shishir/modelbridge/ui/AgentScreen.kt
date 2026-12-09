@@ -23,6 +23,7 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.ExperimentalSharedTransitionApi
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -41,7 +42,9 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalClipboardManager
@@ -96,6 +99,7 @@ private fun mimeFor(name: String): String = when (name.substringAfterLast('.').l
     else -> "*/*"
 }
 
+@OptIn(ExperimentalSharedTransitionApi::class)
 @Composable
 fun AgentScreen(onOpenKeys: () -> Unit, onOpenSettings: () -> Unit) {
     val state by Store.state.collectAsState()
@@ -117,10 +121,18 @@ fun AgentScreen(onOpenKeys: () -> Unit, onOpenSettings: () -> Unit) {
     }
     val session = state.agentSessions.firstOrNull { it.id == openId }
     val haptic = mbHaptic()
-    // System back inside a session returns to the Agent list, not Home.
-    BackHandler(openId != null) {
-        haptic(HapticFeedbackType.TextHandleMove)
-        openId = null
+    // Predictive back (#10): the task view scales/shifts with the gesture, returning to the
+    // Agent list on release (never Home) and snapping back if the gesture is cancelled.
+    var backProgress by remember { mutableFloatStateOf(0f) }
+    androidx.activity.compose.PredictiveBackHandler(openId != null) { progress ->
+        try {
+            progress.collect { backProgress = it.progress }
+            haptic(HapticFeedbackType.TextHandleMove)
+            openId = null
+            backProgress = 0f
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            backProgress = 0f
+        }
     }
     BoxWithConstraints(Modifier.fillMaxSize()) {
         val wide = maxWidth >= 840.dp
@@ -135,18 +147,24 @@ fun AgentScreen(onOpenKeys: () -> Unit, onOpenSettings: () -> Unit) {
                 }
             }
         } else {
-            AnimatedContent(
-                targetState = session != null,
-                transitionSpec = {
-                    (slideInHorizontally(mbSpring()) { if (targetState) it / 6 else -it / 6 } + fadeIn(mbSpring()))
-                        .togetherWith(slideOutHorizontally(mbSpring()) { if (targetState) -it / 6 else it / 6 } + fadeOut(tween(140)))
-                },
-                label = "agentNav"
-            ) { open ->
-                if (open && session != null) {
-                    AgentSessionView(session, onBack = { openId = null }, onOpenKeys = onOpenKeys, onOpenSettings = onOpenSettings)
-                } else {
-                    AgentListView(onOpen = { openId = it }, onOpenKeys = onOpenKeys)
+            androidx.compose.animation.SharedTransitionLayout {
+                val sts = this@SharedTransitionLayout
+                AnimatedContent(
+                    targetState = session != null,
+                    transitionSpec = {
+                        (slideInHorizontally(mbSpring()) { if (targetState) it / 6 else -it / 6 } + fadeIn(mbSpring()))
+                            .togetherWith(slideOutHorizontally(mbSpring()) { if (targetState) -it / 6 else it / 6 } + fadeOut(tween(140)))
+                    },
+                    label = "agentNav"
+                ) { open ->
+                    if (open && session != null) {
+                        AgentSessionView(session, onBack = { openId = null }, onOpenKeys = onOpenKeys, onOpenSettings = onOpenSettings,
+                            backProgress = backProgress, sharedTitleKey = "agent-title-${session.id}",
+                            sharedTransitionScope = sts, sharedScope = this@AnimatedContent)
+                    } else {
+                        AgentListView(onOpen = { openId = it }, onOpenKeys = onOpenKeys,
+                            sharedTransitionScope = sts, sharedScope = this@AnimatedContent)
+                    }
                 }
             }
         }
@@ -155,8 +173,14 @@ fun AgentScreen(onOpenKeys: () -> Unit, onOpenSettings: () -> Unit) {
 
 // ---------------- session list ----------------
 
+@OptIn(ExperimentalSharedTransitionApi::class)
 @Composable
-private fun AgentListView(onOpen: (String) -> Unit, onOpenKeys: () -> Unit) {
+private fun AgentListView(
+    onOpen: (String) -> Unit,
+    onOpenKeys: () -> Unit,
+    sharedTransitionScope: androidx.compose.animation.SharedTransitionScope? = null,
+    sharedScope: androidx.compose.animation.AnimatedVisibilityScope? = null
+) {
     val state by Store.state.collectAsState()
     val haptic = mbHaptic()
     val context = LocalContext.current
@@ -211,10 +235,16 @@ private fun AgentListView(onOpen: (String) -> Unit, onOpenKeys: () -> Unit) {
             } else {
                 LazyColumn(verticalArrangement = Arrangement.spacedBy(10.dp), contentPadding = PaddingValues(bottom = 96.dp)) {
                     items(state.agentSessions, key = { it.id }) { s ->
-                        MbCard(Modifier.clickable { haptic(HapticFeedbackType.TextHandleMove); onOpen(s.id) }) {
+                        MbCard(
+                            Modifier.animateItem(fadeInSpec = tween(240), fadeOutSpec = tween(180), placementSpec = mbSpring())
+                                .mbPress(haptic, { onOpen(s.id) })
+                        ) {
                             Row(verticalAlignment = Alignment.CenterVertically) {
                                 Column(Modifier.weight(1f)) {
-                                    Text(s.title, fontWeight = FontWeight.SemiBold, fontSize = 15.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                    Text(s.title, fontWeight = FontWeight.SemiBold, fontSize = 15.sp, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                                        modifier = if (sharedTransitionScope != null && sharedScope != null)
+                                            with(sharedTransitionScope) { Modifier.sharedElement(rememberSharedContentState(key = "agent-title-${s.id}"), sharedScope) }
+                                        else Modifier)
                                     Spacer(Modifier.height(3.dp))
                                     val tools = s.steps.count { it.kind == "tool" }
                                     Text("${relTime(s.updatedAt)} · $tools tool call(s)", fontSize = 11.sp,
@@ -252,8 +282,8 @@ private fun AgentListView(onOpen: (String) -> Unit, onOpenKeys: () -> Unit) {
             },
             modifier = Modifier.align(Alignment.BottomEnd).padding(20.dp),
             shape = RoundedCornerShape(18.dp),
-            containerColor = MaterialTheme.colorScheme.primary,
-            contentColor = MaterialTheme.colorScheme.onPrimary
+            containerColor = MbAccent,
+            contentColor = Color.White
         ) { Icon(Icons.Rounded.Add, "New task") }
     }
 
@@ -277,11 +307,21 @@ private fun AgentListView(onOpen: (String) -> Unit, onOpenKeys: () -> Unit) {
 
 // ---------------- session view ----------------
 
-@OptIn(ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalSharedTransitionApi::class)
 @Composable
-private fun AgentSessionView(session: AgentSession, onBack: () -> Unit, onOpenKeys: () -> Unit, onOpenSettings: () -> Unit) {
+private fun AgentSessionView(
+    session: AgentSession,
+    onBack: () -> Unit,
+    onOpenKeys: () -> Unit,
+    onOpenSettings: () -> Unit,
+    backProgress: Float = 0f,
+    sharedTitleKey: String? = null,
+    sharedTransitionScope: androidx.compose.animation.SharedTransitionScope? = null,
+    sharedScope: androidx.compose.animation.AnimatedVisibilityScope? = null
+) {
     val context = LocalContext.current
     val haptic = mbHaptic()
+    val mbHaptics = rememberMbHaptics()
     val scope = rememberCoroutineScope()
     val clip = LocalClipboardManager.current
     val state by Store.state.collectAsState()
@@ -307,6 +347,7 @@ private fun AgentSessionView(session: AgentSession, onBack: () -> Unit, onOpenKe
     var showMemory by remember { mutableStateOf(false) }
     var viewFile by remember { mutableStateOf<File?>(null) }
     var htmlPreview by remember { mutableStateOf<String?>(null) }
+    var lightbox by remember { mutableStateOf<String?>(null) }
     var exportFile by remember { mutableStateOf<File?>(null) }
     var pendingAtt by remember(session.id) { mutableStateOf<List<PendingAtt>>(emptyList()) }
 
@@ -360,7 +401,17 @@ private fun AgentSessionView(session: AgentSession, onBack: () -> Unit, onOpenKe
     // When a run finishes, runningId clears AFTER the last steps persist. Without
     // this effect the WebView keeps its last pending=true render and the typing
     // dots animate forever. Re-render on every running-state change.
+    var wasRunning by remember(session.id) { mutableStateOf(false) }
+    var showBurst by remember(session.id) { mutableStateOf(false) }
     LaunchedEffect(running) {
+        if (wasRunning && !running) {
+            val last = liveSteps.lastOrNull { it.kind != "status" }
+            if (last != null && last.kind != "error") {
+                mbHaptics.success()
+                showBurst = true
+            }
+        }
+        wasRunning = running
         render(force = true)
     }
 
@@ -530,14 +581,26 @@ private fun AgentSessionView(session: AgentSession, onBack: () -> Unit, onOpenKe
     }
 
     Box(Modifier.fillMaxSize()) {
-    Column(Modifier.fillMaxSize().imePadding()) {
+    Column(Modifier.fillMaxSize().imePadding().graphicsLayer {
+        // predictive-back peek (#10): shrink + shift right with gesture progress
+        val p = backProgress
+        scaleX = 1f - 0.05f * p
+        scaleY = 1f - 0.05f * p
+        translationX = p * size.width * 0.10f
+        alpha = 1f - 0.12f * p
+    }) {
         // ---- top bar ----
         Row(Modifier.fillMaxWidth().padding(horizontal = 4.dp, vertical = 2.dp), verticalAlignment = Alignment.CenterVertically) {
             IconButton(onClick = { haptic(HapticFeedbackType.TextHandleMove); onBack() }) {
                 Icon(Icons.AutoMirrored.Rounded.ArrowBack, "Back")
             }
             Text(title, fontWeight = FontWeight.SemiBold, fontSize = 15.sp, maxLines = 1,
-                overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f).then(
+                    if (sharedTitleKey != null && sharedTransitionScope != null && sharedScope != null)
+                        with(sharedTransitionScope) { Modifier.sharedElement(rememberSharedContentState(key = sharedTitleKey), sharedScope) }
+                    else Modifier
+                ))
             Box {
                 IconButton(onClick = { overflow = true }) { Icon(Icons.Rounded.MoreVert, "More") }
                 DropdownMenu(expanded = overflow, onDismissRequest = { overflow = false }) {
@@ -634,6 +697,8 @@ private fun AgentSessionView(session: AgentSession, onBack: () -> Unit, onOpenKe
                             @android.webkit.JavascriptInterface
                             fun runHtml(code: String) { mainHandler.post { htmlPreview = code } }
                             @android.webkit.JavascriptInterface
+                            fun openImage(src: String) { mainHandler.post { lightbox = src } }
+                            @android.webkit.JavascriptInterface
                             fun openArtifact(path: String) { mainHandler.post { openArtifact(path) } }
                             @android.webkit.JavascriptInterface
                             fun installApk(path: String) { mainHandler.post { openArtifact(path) } }
@@ -662,6 +727,10 @@ private fun AgentSessionView(session: AgentSession, onBack: () -> Unit, onOpenKe
                 },
                 modifier = Modifier.fillMaxSize().alpha(if (webReady) 1f else 0f)
             )
+            // completion celebration (#12) — checkmark draw-on + particle burst
+            if (showBurst) {
+                CompletionBurst(Modifier.fillMaxSize()) { showBurst = false }
+            }
             if (steps.isEmpty() && !running) {
                 Column(Modifier.fillMaxSize().padding(horizontal = 32.dp),
                     horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
@@ -883,6 +952,9 @@ private fun AgentSessionView(session: AgentSession, onBack: () -> Unit, onOpenKe
                 }
         }
     }
+
+    // ---- image lightbox with pinch zoom (shared premium component) ----
+    lightbox?.let { src -> MbImageLightbox(src) { lightbox = null } }
 
     // ---- checkpoints / undo with diff review ----
     if (showCheckpoints) {

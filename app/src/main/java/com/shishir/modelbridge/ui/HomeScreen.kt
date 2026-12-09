@@ -24,6 +24,7 @@ import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -62,6 +63,7 @@ fun HomeScreen(onStartServer: () -> Unit, onOpenKeys: () -> Unit, onOpenSettings
     val state by Store.state.collectAsState()
     val recoveryNotice by Store.recoveryNotice.collectAsState()
     val haptic = mbHaptic()
+    val mbHaptics = rememberMbHaptics()
     val context = androidx.compose.ui.platform.LocalContext.current
     var ip by remember { mutableStateOf(Net.localIpv4()) }
     var now by remember { mutableStateOf(System.currentTimeMillis()) }
@@ -81,26 +83,31 @@ fun HomeScreen(onStartServer: () -> Unit, onOpenKeys: () -> Unit, onOpenSettings
     val coolingKeys = state.keys.count { it.enabled && it.cooldownUntil > now }
     val baseUrl = "http://${ip.ifEmpty { "<phone-ip>" }}:${state.settings.port}/v1"
 
-    Column(
-        Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 16.dp)
-    ) {
+    val scroll = rememberScrollState()
+    val collapsed by remember { derivedStateOf { scroll.value > 30 } }
+    Column(Modifier.fillMaxSize()) {
         Spacer(Modifier.height(12.dp))
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            BridgeLogo()
+        // scroll-aware collapsing header (#16)
+        Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
+            BridgeLogo(Modifier.size(28.dp))
             Spacer(Modifier.width(10.dp))
-            Column(Modifier.weight(1f)) {
-                Text("ModelBridge", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
-                Text("Local AI API hub", style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant)
-            }
-            IconButton(onClick = { haptic(HapticFeedbackType.TextHandleMove); onOpenSettings() }) {
-                Icon(Icons.Rounded.Settings, "Settings", tint = MaterialTheme.colorScheme.onSurfaceVariant)
-            }
-            IconButton(onClick = { haptic(HapticFeedbackType.TextHandleMove); onOpenAbout() }) {
-                Icon(Icons.Rounded.Info, "About", tint = MaterialTheme.colorScheme.onSurfaceVariant)
-            }
+            MbCollapsingHeader(
+                title = "ModelBridge", subtitle = "Local AI API hub", collapsed = collapsed,
+                modifier = Modifier.weight(1f),
+                actions = {
+                    Row {
+                        IconButton(onClick = { haptic(HapticFeedbackType.TextHandleMove); onOpenSettings() }) {
+                            Icon(Icons.Rounded.Settings, "Settings", tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
+                        IconButton(onClick = { haptic(HapticFeedbackType.TextHandleMove); onOpenAbout() }) {
+                            Icon(Icons.Rounded.Info, "About", tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
+                    }
+                }
+            )
         }
-        Spacer(Modifier.height(14.dp))
+        Spacer(Modifier.height(10.dp))
+        Column(Modifier.weight(1f).verticalScroll(scroll).padding(horizontal = 16.dp)) {
 
         // ---- Data recovery notice (shown only if a save had to be restored) ----
         recoveryNotice?.let { msg ->
@@ -119,8 +126,12 @@ fun HomeScreen(onStartServer: () -> Unit, onOpenKeys: () -> Unit, onOpenSettings
             Spacer(Modifier.height(10.dp))
         }
 
-        // ---- Server control ----
-        MbCard {
+        // ---- Server control (ambient aura while running, #15) ----
+        Box {
+            if (state.serverRunning) {
+                ServerAura(Modifier.matchParentSize().graphicsLayer { scaleX = 1.18f; scaleY = 1.35f })
+            }
+            MbCard {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 when {
                     state.serverStarting -> CircularProgressIndicator(
@@ -144,7 +155,7 @@ fun HomeScreen(onStartServer: () -> Unit, onOpenKeys: () -> Unit, onOpenSettings
                     checked = state.serverRunning || state.serverStarting,
                     enabled = !state.serverStarting,
                     onCheckedChange = { on ->
-                        haptic(HapticFeedbackType.LongPress)
+                        mbHaptics.toggle()
                         if (on) onStartServer() else ServerService.stop(context)
                     }
                 )
@@ -185,6 +196,7 @@ fun HomeScreen(onStartServer: () -> Unit, onOpenKeys: () -> Unit, onOpenSettings
                     Text("Paste both into any OpenAI-compatible app, IDE or extension. Anthropic (/v1/messages) and Gemini (/v1beta) endpoints also work.",
                         fontSize = 11.sp, lineHeight = 15.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
+            }
             }
         }
 
@@ -240,7 +252,7 @@ fun HomeScreen(onStartServer: () -> Unit, onOpenKeys: () -> Unit, onOpenSettings
             state.keys.forEach { key ->
                 val status = Store.keyStatus(key, now)
                 Row(
-                    Modifier.fillMaxWidth().clickable { onOpenKeys() }.padding(vertical = 8.dp),
+                    Modifier.fillMaxWidth().mbPress(haptic, { onOpenKeys() }).padding(vertical = 8.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     ProviderMark(key.preset().displayName, size = 34)
@@ -263,6 +275,7 @@ fun HomeScreen(onStartServer: () -> Unit, onOpenKeys: () -> Unit, onOpenSettings
             }
         }
         Spacer(Modifier.height(24.dp))
+        }
     }
 
     // ---- QR + IDE configuration snippets ----

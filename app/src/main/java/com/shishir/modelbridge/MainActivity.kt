@@ -16,6 +16,7 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
@@ -139,6 +140,27 @@ fun AppRoot() {
     val barHidden = remember { mutableStateOf(false) }
     val reduceMotion = state.settings.reduceMotion
 
+    // Theme-switch crossfade (#11): a full-screen overlay of the previous background fades
+    // out over 250ms. Non-destructive — open sessions and scroll positions are preserved.
+    val dark = when (state.settings.theme) {
+        "light" -> false
+        "dark" -> true
+        else -> androidx.compose.foundation.isSystemInDarkTheme()
+    }
+    val overlay = remember { androidx.compose.animation.core.Animatable(0f) }
+    var prevDark by remember { mutableStateOf(dark) }
+    var overlayColor by remember { mutableStateOf(androidx.compose.ui.graphics.Color.Transparent) }
+    LaunchedEffect(dark) {
+        if (dark != prevDark) {
+            overlayColor = if (prevDark) androidx.compose.ui.graphics.Color(0xFF09090B) else androidx.compose.ui.graphics.Color(0xFFFAFAFA)
+            prevDark = dark
+            if (!reduceMotion) {
+                overlay.snapTo(1f)
+                overlay.animateTo(0f, androidx.compose.animation.core.tween(250))
+            }
+        }
+    }
+
     val notifPermission = androidx.activity.compose.rememberLauncherForActivityResult(
         ActivityResultContracts.RequestPermission()
     ) { ServerService.start(context) }
@@ -157,60 +179,37 @@ fun AppRoot() {
         UiNav.openRoute.collect { r -> if (r != null) { route = r; UiNav.openRoute.value = null } }
     }
 
-    BackHandler(route != "home") {
-        haptic(HapticFeedbackType.TextHandleMove)
-        route = "home"
+    androidx.activity.compose.PredictiveBackHandler(route != "home") { progress ->
+        try {
+            progress.collect { }
+            haptic(HapticFeedbackType.TextHandleMove)
+            route = "home"
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            // gesture cancelled — stay on the current route
+        }
     }
 
     // The bottom navigation bar is constant: always restore it on navigation.
     LaunchedEffect(route) { barHidden.value = false }
 
     CompositionLocalProvider(LocalBarHidden provides barHidden, LocalReduceMotion provides state.settings.reduceMotion) {
+        Box(Modifier.fillMaxSize()) {
         Scaffold(
             containerColor = MaterialTheme.colorScheme.background,
             bottomBar = {
                 if (route in tabs && !imeVisible && !barHidden.value) {
-                    NavigationBar(
-                        containerColor = MaterialTheme.colorScheme.surface,
-                        tonalElevation = 0.dp
-                    ) {
-                        NavigationBarItem(
-                            selected = route == "home",
-                            onClick = { haptic(HapticFeedbackType.TextHandleMove); route = "home" },
-                            icon = { Icon(Icons.Rounded.Home, "Home") },
-                            label = { Text(t("Home", "হোম"), fontSize = 11.sp) }
-                        )
-                        NavigationBarItem(
-                            selected = route == "chat",
-                            onClick = { haptic(HapticFeedbackType.TextHandleMove); route = "chat" },
-                            icon = { Icon(Icons.Rounded.Chat, "Chat") },
-                            label = { Text(t("Chat", "চ্যাট"), fontSize = 11.sp) }
-                        )
-                        NavigationBarItem(
-                            selected = route == "agent",
-                            onClick = { haptic(HapticFeedbackType.TextHandleMove); route = "agent" },
-                            icon = { Icon(Icons.Rounded.SmartToy, "Agent") },
-                            label = { Text(t("Agent", "এজেন্ট"), fontSize = 11.sp) }
-                        )
-                        NavigationBarItem(
-                            selected = route == "keys",
-                            onClick = { haptic(HapticFeedbackType.TextHandleMove); route = "keys" },
-                            icon = { Icon(Icons.Rounded.Key, "Keys") },
-                            label = { Text(t("Keys", "কী"), fontSize = 11.sp) }
-                        )
-                        NavigationBarItem(
-                            selected = route == "profiles",
-                            onClick = { haptic(HapticFeedbackType.TextHandleMove); route = "profiles" },
-                            icon = { Icon(Icons.Rounded.Tune, "Profiles") },
-                            label = { Text(t("Profiles", "প্রোফাইল"), fontSize = 11.sp) }
-                        )
-                        NavigationBarItem(
-                            selected = route == "activity",
-                            onClick = { haptic(HapticFeedbackType.TextHandleMove); route = "activity" },
-                            icon = { Icon(Icons.Rounded.Bolt, "Activity") },
-                            label = { Text(t("Activity", "অ্যাক্টিভিটি"), fontSize = 11.sp) }
-                        )
-                    }
+                    MbTabBar(
+                        tabs = listOf(
+                            MbTab("home", t("Home", "হোম"), Icons.Rounded.Home),
+                            MbTab("chat", t("Chat", "চ্যাট"), Icons.Rounded.Chat),
+                            MbTab("agent", t("Agent", "এজেন্ট"), Icons.Rounded.SmartToy),
+                            MbTab("keys", t("Keys", "কী"), Icons.Rounded.Key),
+                            MbTab("profiles", t("Profiles", "প্রোফাইল"), Icons.Rounded.Tune),
+                            MbTab("activity", t("Activity", "অ্যাক্টিভিটি"), Icons.Rounded.Bolt)
+                        ),
+                        selected = route,
+                        onSelect = { haptic(HapticFeedbackType.TextHandleMove); route = it }
+                    )
                 }
             }
         ) { padding ->
@@ -248,6 +247,11 @@ fun AppRoot() {
                     }
                 }
             }
+        }
+        // theme-switch crossfade overlay (sits above everything, fades out)
+        if (overlay.value > 0.001f) {
+            Box(Modifier.fillMaxSize().background(overlayColor.copy(alpha = overlay.value)))
+        }
         }
     }
 }

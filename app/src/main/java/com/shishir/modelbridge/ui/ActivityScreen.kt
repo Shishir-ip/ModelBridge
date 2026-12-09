@@ -1,6 +1,8 @@
 package com.shishir.modelbridge.ui
 
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.lazy.LazyColumn
@@ -109,7 +111,9 @@ fun ActivityScreen() {
                 items(logs, key = { it.time.toString() + it.message.hashCode() }) { l ->
                     val c = logColor(l.type)
                     Row(Modifier.fillMaxWidth()
+                        .animateItem(fadeInSpec = tween(220), fadeOutSpec = tween(160), placementSpec = mbSpring())
                         .background(MaterialTheme.colorScheme.surface, FieldShape)
+                        .border(0.6.dp, MaterialTheme.colorScheme.outlineVariant, FieldShape)
                         .padding(12.dp), verticalAlignment = Alignment.Top) {
                         Box(Modifier.size(26.dp).background(c.copy(alpha = 0.12f), CircleShape), contentAlignment = Alignment.Center) {
                             Icon(logIcon(l.type), null, Modifier.size(14.dp), tint = c)
@@ -118,8 +122,13 @@ fun ActivityScreen() {
                         Column(Modifier.weight(1f)) {
                             Text(l.message, fontSize = 12.sp, fontWeight = FontWeight.Medium, color = MaterialTheme.colorScheme.onSurface)
                             if (l.keyLabel.isNotEmpty()) {
-                                Text("${l.keyLabel} · ${l.model}", fontSize = 11.sp,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1)
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    // provider brand dot (#3)
+                                    Box(Modifier.size(7.dp).background(providerColorByName(l.provider), CircleShape))
+                                    Spacer(Modifier.width(5.dp))
+                                    Text("${l.keyLabel} · ${l.model}", fontSize = 11.sp,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1)
+                                }
                             }
                         }
                         Spacer(Modifier.width(8.dp))

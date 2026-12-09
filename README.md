@@ -43,7 +43,7 @@ When a key hits a rate limit or fails, ModelBridge **puts it on a temporary cool
 |:---:|:---:|:---:|:---:|:---:|:---:|
 | <img src="docs/screenshots/home.png" width="160"/> | <img src="docs/screenshots/chat.png" width="160"/> | <img src="docs/screenshots/agent.png" width="160"/> | <img src="docs/screenshots/keys.png" width="160"/> | <img src="docs/screenshots/profiles.png" width="160"/> | <img src="docs/screenshots/activity.png" width="160"/> |
 
-Clean black & white Material 3 design with the Inter type system · light / dark / auto + optional Material You accent · spring animations, haptics & reduce-motion option · tablet two-pane layout · predictive back · splash screen · incremental streaming render for buttery token flow.
+Clean black & white Material 3 design with the Inter type system and a restrained violet brand accent · light / dark / auto + optional Material You · tonal card depth, provider brand dots, living status badges · animated tab indicator, press-scale micro-interactions, staggered list animations, shared-element session open, predictive back, theme-switch crossfade · server-on ambient aura, scroll-aware headers, streaming edge-glow, image lightbox with pinch-zoom, agent completion celebration · choreographed haptics & reduce-motion option · tablet two-pane layout · splash screen · incremental streaming render for buttery token flow.
 
 ## Features
 

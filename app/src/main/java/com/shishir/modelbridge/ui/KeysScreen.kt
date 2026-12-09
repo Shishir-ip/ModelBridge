@@ -1,5 +1,6 @@
 package com.shishir.modelbridge.ui
 
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
@@ -29,6 +30,7 @@ import kotlinx.coroutines.withContext
 fun KeysScreen() {
     val state by Store.state.collectAsState()
     val haptic = mbHaptic()
+    val mbHaptics = rememberMbHaptics()
     var editing by remember { mutableStateOf<ApiKeyEntry?>(null) }
     var showEditor by remember { mutableStateOf(false) }
     val now = System.currentTimeMillis()
@@ -47,7 +49,10 @@ fun KeysScreen() {
                 LazyColumn(verticalArrangement = Arrangement.spacedBy(10.dp), contentPadding = PaddingValues(bottom = 96.dp)) {
                     items(state.keys, key = { it.id }) { entry ->
                         val status = Store.keyStatus(entry, now)
-                        MbCard {
+                        MbCard(
+                            Modifier.animateItem(fadeInSpec = tween(240), fadeOutSpec = tween(180), placementSpec = mbSpring())
+                                .mbPress(haptic, { editing = entry; showEditor = true })
+                        ) {
                             Row(verticalAlignment = Alignment.CenterVertically) {
                                 ProviderMark(entry.preset().displayName)
                                 Spacer(Modifier.width(12.dp))
@@ -64,7 +69,7 @@ fun KeysScreen() {
                                     )
                                 }
                                 Switch(checked = entry.enabled, onCheckedChange = {
-                                    haptic(HapticFeedbackType.LongPress); Store.toggleKey(entry.id)
+                                    mbHaptics.toggle(); Store.toggleKey(entry.id)
                                 })
                             }
                             Spacer(Modifier.height(10.dp))
@@ -100,11 +105,11 @@ fun KeysScreen() {
             }
         }
         FloatingActionButton(
-            onClick = { haptic(HapticFeedbackType.LongPress); editing = null; showEditor = true },
+            onClick = { mbHaptics.toggle(); editing = null; showEditor = true },
             modifier = Modifier.align(Alignment.BottomEnd).padding(20.dp),
             shape = RoundedCornerShape(16.dp),
-            containerColor = MaterialTheme.colorScheme.primary,
-            contentColor = MaterialTheme.colorScheme.onPrimary
+            containerColor = MbAccent,
+            contentColor = androidx.compose.ui.graphics.Color.White
         ) {
             Icon(Icons.Rounded.Add, "Add key")
         }

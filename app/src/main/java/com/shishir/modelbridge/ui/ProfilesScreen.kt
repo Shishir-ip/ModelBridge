@@ -1,5 +1,6 @@
 package com.shishir.modelbridge.ui
 
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
@@ -23,6 +24,7 @@ import com.shishir.modelbridge.core.*
 fun ProfilesScreen() {
     val state by Store.state.collectAsState()
     val haptic = mbHaptic()
+    val mbHaptics = rememberMbHaptics()
     var editing by remember { mutableStateOf<Profile?>(null) }
     var showEditor by remember { mutableStateOf(false) }
 
@@ -40,7 +42,10 @@ fun ProfilesScreen() {
                 LazyColumn(verticalArrangement = Arrangement.spacedBy(10.dp), contentPadding = PaddingValues(bottom = 96.dp)) {
                     items(state.profiles, key = { it.id }) { p ->
                         val isDefault = state.settings.defaultProfileId == p.id
-                        MbCard {
+                        MbCard(
+                            Modifier.animateItem(fadeInSpec = tween(240), fadeOutSpec = tween(180), placementSpec = mbSpring())
+                                .mbPress(haptic, { editing = p; showEditor = true })
+                        ) {
                             Row(verticalAlignment = Alignment.CenterVertically) {
                                 Box(Modifier.size(40.dp).background(Accent.violet.copy(alpha = 0.12f), RoundedCornerShape(13.dp)),
                                     contentAlignment = Alignment.Center) {
@@ -59,7 +64,7 @@ fun ProfilesScreen() {
                                         color = MaterialTheme.colorScheme.onSurfaceVariant)
                                 }
                                 Switch(checked = p.enabled, onCheckedChange = {
-                                    haptic(HapticFeedbackType.LongPress)
+                                    mbHaptics.toggle()
                                     Store.upsertProfile(p.copy(enabled = !p.enabled))
                                 })
                             }
@@ -82,11 +87,11 @@ fun ProfilesScreen() {
             }
         }
         FloatingActionButton(
-            onClick = { haptic(HapticFeedbackType.LongPress); editing = null; showEditor = true },
+            onClick = { mbHaptics.toggle(); editing = null; showEditor = true },
             modifier = Modifier.align(Alignment.BottomEnd).padding(20.dp),
             shape = RoundedCornerShape(16.dp),
-            containerColor = MaterialTheme.colorScheme.primary,
-            contentColor = MaterialTheme.colorScheme.onPrimary
+            containerColor = MbAccent,
+            contentColor = androidx.compose.ui.graphics.Color.White
         ) {
             Icon(Icons.Rounded.Add, "New profile")
         }
