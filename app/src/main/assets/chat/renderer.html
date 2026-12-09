@@ -44,14 +44,6 @@ html,body{margin:0;padding:0;background:var(--bg);color:var(--fg);
 .assistant .meta .sw{font-size:10px; color:#F59E0B; background:rgba(245,158,11,.12); padding:1px 7px; border-radius:99px; font-weight:600;}
 .assistant .meta button{margin-left:auto;}
 .md{word-break:break-word;}
-/* streaming edge glow (#14): a soft breathing violet halo while tokens arrive;
-   box-shadow only, so layout never shifts between streaming and final render */
-@keyframes streamglow{
-  0%,100%{box-shadow:0 0 0 1px rgba(139,92,246,.22), 0 0 16px rgba(139,92,246,.08);}
-  50%{box-shadow:0 0 0 1px rgba(139,92,246,.5), 0 0 24px rgba(139,92,246,.2);}
-}
-.md.stream-glow{border-radius:12px; animation:streamglow 1.6s ease-in-out infinite;}
-@media (prefers-reduced-motion: reduce){.md.stream-glow{animation:none; box-shadow:0 0 0 1px rgba(139,92,246,.35);}}
 .md p{margin:.45em 0;}
 .md h1,.md h2,.md h3,.md h4{margin:.9em 0 .4em; line-height:1.3;}
 .md h1{font-size:1.35em;} .md h2{font-size:1.2em;} .md h3{font-size:1.08em;}
@@ -270,7 +262,7 @@ window.MathJax = {
     body += imgsHtml(m.attachments, 'assistant-imgs');
     if (streamingLast) body += '<span class="cursor"></span>';
     var actions = (!streamingLast && (m.content || (m.attachments || []).length)) ? actionsHtml(i, showRegen, 'regen', i) : '';
-    return '<div class="msg assistant">' + meta + '<div class="md' + (streamingLast ? ' stream-glow' : '') + '">' + body + '</div>' + actions + '</div>';
+    return '<div class="msg assistant">' + meta + '<div class="md">' + body + '</div>' + actions + '</div>';
   }
 
   // ---- incremental streaming: patch only the last assistant message ----
@@ -291,7 +283,6 @@ window.MathJax = {
       if (!last) { window.renderChat(JSON.stringify(msgs.concat([{ role:'assistant', content:t }])), { dark: window.__mbDark, streaming:true, pending:false, force:false }); return; }
       var mdEl = last.querySelector('.md');
       if (!mdEl) return;
-      mdEl.classList.add('stream-glow');
       if (msgs.length) msgs[msgs.length - 1].content = t;
       mdEl.innerHTML = renderMarkdown(t) + '<span class="cursor"></span>';
       var el = document.scrollingElement || document.documentElement;
@@ -476,9 +467,8 @@ window.MathJax = {
         var sw = st.switches > 0 ? '<span class="sw">switched \u00D7' + st.switches + '</span>' : '';
         var mi = msgs.findIndex(function(m){ return m.content === st.content; });
         var showRegen = i === lastText && !opts.running && !opts.pending;
-        var glow = (opts.running && i === lastText) ? ' stream-glow' : '';
         html += '<div class="msg assistant"><div class="meta"><span class="who">' + who + '</span>' + sw + '</div>' +
-          '<div class="md' + glow + '">' + renderMarkdown(st.content) + '</div>' + actionsHtml(mi, showRegen, 'regenAgent') + '</div>';
+          '<div class="md">' + renderMarkdown(st.content) + '</div>' + actionsHtml(mi, showRegen, 'regenAgent') + '</div>';
       } else if (st.kind === 'plan'){
         html += planHtml(st);
       } else if (st.kind === 'tool'){

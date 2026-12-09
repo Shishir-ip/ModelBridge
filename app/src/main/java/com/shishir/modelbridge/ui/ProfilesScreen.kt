@@ -90,8 +90,8 @@ fun ProfilesScreen() {
             onClick = { mbHaptics.toggle(); editing = null; showEditor = true },
             modifier = Modifier.align(Alignment.BottomEnd).padding(20.dp),
             shape = RoundedCornerShape(16.dp),
-            containerColor = MbAccent,
-            contentColor = androidx.compose.ui.graphics.Color.White
+            containerColor = MaterialTheme.colorScheme.primary,
+            contentColor = MaterialTheme.colorScheme.onPrimary
         ) {
             Icon(Icons.Rounded.Add, "New profile")
         }

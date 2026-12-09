@@ -43,14 +43,14 @@ When a key hits a rate limit or fails, ModelBridge **puts it on a temporary cool
 |:---:|:---:|:---:|:---:|:---:|:---:|
 | <img src="docs/screenshots/home.png" width="160"/> | <img src="docs/screenshots/chat.png" width="160"/> | <img src="docs/screenshots/agent.png" width="160"/> | <img src="docs/screenshots/keys.png" width="160"/> | <img src="docs/screenshots/profiles.png" width="160"/> | <img src="docs/screenshots/activity.png" width="160"/> |
 
-Clean black & white Material 3 design with the Inter type system and a restrained violet brand accent · light / dark / auto + optional Material You · tonal card depth, provider brand dots, living status badges · animated tab indicator, press-scale micro-interactions, staggered list animations, shared-element session open, predictive back, theme-switch crossfade · server-on ambient aura, scroll-aware headers, streaming edge-glow, image lightbox with pinch-zoom, agent completion celebration · choreographed haptics & reduce-motion option · tablet two-pane layout · splash screen · incremental streaming render for buttery token flow.
+Clean black & white Material 3 design with the Inter type system · light / dark / auto + optional Material You · tonal card depth, provider brand dots, living status badges · animated tab indicator, press-scale micro-interactions, staggered list animations, shared-element session open, predictive back, theme-switch crossfade · server-on ambient aura, scroll-aware headers, image lightbox with pinch-zoom · choreographed haptics & reduce-motion option · tablet two-pane layout · splash screen · incremental streaming render for buttery token flow.
 
 ## Features
 
 - **One local endpoint** — Start/Stop toggle, copy-ready Base URL + Local API Key
 - **Smart port handling** — if the port is busy (`EADDRINUSE`), ModelBridge automatically binds the next free port and updates the URL; manual port change in Settings restarts the server instantly
-- **Built-in AI chat** — chat with your keys right in the app: Auto mode with the same zero-interruption failover, or pick one exact key; projects, saved sessions, resume where you left off, regenerate, system prompts
-- **On-device models (offline AI)** — download open-source LLMs (SmolLM, Qwen, DeepSeek, Gemma) that run **entirely on your phone** via MediaPipe/LiteRT — no internet, no API key. ModelBridge detects your RAM/chipset and recommends a compatible model, with capability chips (Text chat, Multilingual, Code, Reasoning) on each card. Downloaded models join the normal key rotation, so **Chat and the local server** keep working even when every cloud key is exhausted. A **gated Local Agent mode** also lets them create files & documents offline — used only when you pick them or there's no connection. (On-device models are text-only.)
+- **Built-in AI chat** — chat with your keys right in the app: Auto mode with the same zero-interruption failover, or pick one exact key; projects, saved sessions, resume where you left off, regenerate, system prompts, and a **Web** toggle that grounds replies with live search results
+- **On-device models (offline AI)** — download open-source LLMs (SmolLM, Qwen, DeepSeek, Gemma) that run **entirely on your phone** via MediaPipe/LiteRT — no internet, no API key. ModelBridge detects your RAM/chipset and recommends a compatible model, with capability chips (Text chat, Multilingual, Code, Reasoning) on each card. Downloaded models join the normal key rotation, so **Chat and the local server** keep working even when every cloud key is exhausted. On-device models are **text-only chat** — Agent tasks always use your cloud keys.
 - **Agent mode (agentic IDE)** — give it a task and it plans, searches the web, writes & edits real project files, generates PDF/DOCX/PPTX/TXT documents, creates & fetches images, previews HTML, and can compile a signed Android APK via GitHub Actions — rotating keys automatically when limits hit
 - **Rich chat rendering** — full Markdown, syntax-highlighted code with copy, LaTeX math (MathJax), tables, and one-tap **Run** for HTML blocks in a live preview — all rendered offline
 - **Attachments in Chat & Agent** — tap **+** to add photos (vision models) or text-based files (code, txt, md, json, csv…); agent attachments are copied into the workspace so its tools can read/edit them
@@ -93,6 +93,7 @@ Clean black & white Material 3 design with the Inter type system and a restraine
 The **Chat** tab is a full AI chat client powered by the same key vault:
 
 - **Auto mode (default)** — uses all enabled keys with real-time failover. When a key hits its limit mid-task, the request continues on the next key — even across providers — and the answer keeps streaming.
+- **Web search (latest answers)** — tap the **Web** chip in the chat header to ground replies in live web results. ModelBridge searches the web (DuckDuckGo, no key needed), reads the top pages, and feeds the fresh, dated facts to your cloud model — so questions about news, prices, releases or anything recent get up-to-date answers instead of the model's training cutoff. Works in auto mode and exact-key mode with any cloud key; a live status shows while it searches, and the model cites the source URLs inline.
 - **Exact key mode** — pin a chat to one specific key/provider from the chip under the title.
 - **Projects & sessions** — group chats into projects, rename, move, delete. Every session is saved on-device; close the app and resume exactly where you left off.
 - **Rich answers** — Markdown, highlighted code blocks with copy buttons, LaTeX math, tables, **Mermaid diagrams**, and a **Run** button on HTML blocks that opens a live interactive preview.
@@ -111,8 +112,7 @@ The **Chat** tab is a full AI chat client powered by the same key vault:
 - **A catalog for every phone** — from **SmolLM 135M** (~167 MB, budget phones) and **Qwen2.5 0.5B** (~547 MB) up to **Qwen2.5 1.5B**, **DeepSeek-R1-Distill 1.5B** and **Gemma** variants for flagship devices. Each card lists size, RAM need, strengths, and **capability chips** (Text chat, Multilingual, Code, Reasoning, Long-form) so you know exactly what each model can do.
 - **One-tap download with progress** — models download in the background with a live progress bar and can be cancelled. Ungated models (SmolLM, Qwen, DeepSeek) need **no account**; license-gated Gemma models accept an optional Hugging Face token you paste once.
 - **Use them like normal keys (for Chat)** — enable a downloaded model and it joins the same failover rotation as your cloud keys. **Chat and the local server** work with it; when every cloud key is exhausted, the on-device model keeps answering. Toggle any model on/off or delete it to reclaim space.
-- **Local Agent mode (gated)** — on-device models can now drive the Agent's tools too (create/edit files, make PDF/DOCX/PPTX/XLSX, run JS/Python, and — when online — web research, image collection and GitHub build/release). A JSON tool-call shim with correction retries, a "do the work" pushback and a loop guard makes small models follow the protocol. It is **strictly gated**: a local model is used in the Agent **only** when you manually pick it in the task's model chip, **or** when there's no internet / no usable cloud key. With internet + cloud keys and no manual pick, the Agent always uses your cloud keys — never the local model.
-- **Honest limits** — all on-device models are **text-only** (no image understanding or generation). Local Agent mode is reliable for simple-to-medium tasks (a file, a document, a short script); long multi-step builds can still stall because small models lose the plan — the app corrects and retries, and tells you plainly when a task is beyond the model. For ambitious builds, a cloud key is still the dependable choice. Long conversations are automatically trimmed to fit the model's context window.
+- **Honest limits** — on-device models are **text-only chat** (no image understanding or generation) and are **not used in Agent mode** — Agent tasks always run on your cloud keys, which reliably support the tool-calling the agent needs. Long conversations are automatically trimmed to fit the model's context window.
 
 ## Agent mode — an agentic IDE in your pocket
 
@@ -143,7 +143,7 @@ The **Agent** tab works like Codex / Claude Code: you give it a task in plain la
 
 | Task | Needs GitHub? |
 |---|---|
-| Documents (PDF/DOCX/PPTX/XLSX/CSV/EPUB/TXT/MD), images, web projects, research, file editing, JS/Python execution, on-device models | No |
+| Documents (PDF/DOCX/PPTX/XLSX/CSV/EPUB/TXT/MD), images, web projects, research, file editing, JS/Python execution | No |
 | Compiling a signed Android APK, releases, GitHub Pages deploy, encrypted cloud sync | Yes (one-time token) |
 
 ## Use it in your IDE

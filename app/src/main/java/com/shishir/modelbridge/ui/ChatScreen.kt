@@ -455,6 +455,7 @@ private fun ConversationView(
     var streaming by remember(session.id) { mutableStateOf(false) }
     var pending by remember(session.id) { mutableStateOf(false) }
     var activeKey by remember(session.id) { mutableStateOf("") }
+    var webNote by remember(session.id) { mutableStateOf("") }
     var engine by remember(session.id) { mutableStateOf<ChatEngine?>(null) }
     var htmlPreview by remember { mutableStateOf<String?>(null) }
     var showSystem by remember { mutableStateOf(false) }
@@ -575,7 +576,7 @@ private fun ConversationView(
                 switches = switches, error = error
             )
         }
-        streaming = false; pending = false; engine = null; activeKey = ""
+        streaming = false; pending = false; engine = null; activeKey = ""; webNote = ""
         // haptic choreography (#17): error buzz, double-tap on a key switch, light tick otherwise
         when {
             error -> mbHaptics.error()
@@ -596,7 +597,7 @@ private fun ConversationView(
         engine = eng
         val acc = StringBuilder()
         scope.launch(Dispatchers.IO) {
-            eng.stream(history, session.systemPrompt, candidates) { ev ->
+            eng.stream(history, session.systemPrompt, candidates, webSearch = session.webSearch) { ev ->
                 when (ev) {
                     is ChatEvent.Delta -> synchronized(acc) { acc.append(ev.text) }
                     is ChatEvent.Restart -> synchronized(acc) { acc.setLength(0) }
@@ -605,8 +606,10 @@ private fun ConversationView(
                 scope.launch(Dispatchers.Main) {
                     when (ev) {
                         is ChatEvent.KeyUsed -> activeKey = ev.key.displayLabel()
+                        is ChatEvent.WebStatus -> webNote = ev.text
                         is ChatEvent.Delta -> {
                             pending = false
+                            webNote = ""
                             val t = synchronized(acc) { acc.toString() }
                             updateLast(t)
                             webViewRef.value?.evaluateJavascript("streamUpdate(${JSONObject.quote(t)})", null)
@@ -912,9 +915,24 @@ private fun ConversationView(
                     }
                 }
             }
+            Spacer(Modifier.width(8.dp))
+            FilterChip(
+                selected = session.webSearch,
+                onClick = {
+                    if (!streaming) {
+                        haptic(HapticFeedbackType.TextHandleMove)
+                        Store.upsertSession(session.copy(webSearch = !session.webSearch, messages = messages, title = title))
+                    }
+                },
+                label = { Text("Web", fontSize = 12.sp) },
+                leadingIcon = { Icon(Icons.Rounded.Public, null, Modifier.size(14.dp)) }
+            )
             Spacer(Modifier.width(10.dp))
             AnimatedVisibility(visible = streaming) {
-                Text(if (pending) "Waiting for $activeKey…" else "Streaming · $activeKey",
+                Text(
+                    if (pending && webNote.isNotBlank()) webNote
+                    else if (pending) "Waiting for $activeKey…"
+                    else "Streaming · $activeKey",
                     fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1,
                     overflow = TextOverflow.Ellipsis)
             }

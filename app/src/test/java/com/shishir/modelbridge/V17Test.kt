@@ -222,19 +222,17 @@ class V17Test {
         assertFalse(Routing.can(local, Need.IMAGE))
     }
 
-    @Test fun agentKeyAllowsCloudOrLocal() {
+    @Test fun agentKeyRequiresCloudNotLocal() {
         val localOnly = PersistedState(localModels = listOf(LocalModelEntry(id = "qwen25-05b", enabled = true, downloadedAt = 1)))
         // a downloaded local model unlocks Chat...
         assertTrue(Store.hasUsableKey(localOnly))
-        // ...and Agent too (v1.9.0: gated local-agent — used only when manually
-        // selected or offline; the gating itself is LocalAgent.choose's job)
-        assertTrue(Store.hasAgentKey(localOnly))
+        // ...but NOT Agent tasks
+        assertFalse(Store.hasAgentKey(localOnly))
         // an enabled cloud key unlocks both
         val withCloud = localOnly.copy(keys = listOf(ApiKeyEntry(providerId = "groq", apiKey = "gsk_test", enabled = true)))
         assertTrue(Store.hasAgentKey(withCloud))
-        // with no local model, a disabled or blank cloud key does not count
-        val noLocal = PersistedState()
-        assertFalse(Store.hasAgentKey(noLocal.copy(keys = listOf(ApiKeyEntry(providerId = "groq", apiKey = "gsk_test", enabled = false)))))
-        assertFalse(Store.hasAgentKey(noLocal.copy(keys = listOf(ApiKeyEntry(providerId = "groq", apiKey = "", enabled = true)))))
+        // a disabled or blank cloud key does not count
+        assertFalse(Store.hasAgentKey(localOnly.copy(keys = listOf(ApiKeyEntry(providerId = "groq", apiKey = "gsk_test", enabled = false)))))
+        assertFalse(Store.hasAgentKey(localOnly.copy(keys = listOf(ApiKeyEntry(providerId = "groq", apiKey = "", enabled = true)))))
     }
 }

@@ -4,6 +4,8 @@ import kotlinx.serialization.json.*
 
 sealed class ChatEvent {
     data class KeyUsed(val key: ApiKeyEntry, val attempt: Int) : ChatEvent()
+    /** Live web-grounding progress ("Searching the web…", "Reading …"). */
+    data class WebStatus(val text: String) : ChatEvent()
     data class Delta(val text: String) : ChatEvent()
     /** Partial output discarded; retrying the same prompt on the next key. */
     object Restart : ChatEvent()
@@ -71,9 +73,30 @@ class ChatEngine {
     }
 
     /** Blocking — run on Dispatchers.IO. Emits progress via [emit] on the calling thread. */
-    fun stream(history: List<ChatMessage>, systemPrompt: String, candidates: List<ApiKeyEntry>, emit: (ChatEvent) -> Unit) {
+    fun stream(
+        history: List<ChatMessage>,
+        systemPrompt: String,
+        candidates: List<ApiKeyEntry>,
+        webSearch: Boolean = false,
+        emit: (ChatEvent) -> Unit
+    ) {
         val settings = Store.state.value.settings
-        val req = buildRequest(history, systemPrompt)
+        // Live web grounding: gathered ONCE before the key loop, so failover
+        // retries reuse the same sources instead of re-searching.
+        var sys = systemPrompt
+        if (webSearch && !cancelled) {
+            val query = ChatWeb.queryFor(history.lastOrNull { it.role == "user" }?.content ?: "")
+            val ctx = runCatching {
+                ChatWeb.gather(query) { s -> emit(ChatEvent.WebStatus(s)) }
+            }.getOrDefault("")
+            if (ctx.isNotBlank()) {
+                sys = (sys + "\n\n" + ctx).trim()
+                Store.log(LogEntry(type = LogType.INFO, message = "Chat: web search grounded the reply (${query.take(60)})"))
+            } else if (query.isNotBlank()) {
+                emit(ChatEvent.WebStatus("Web search found nothing — answering without it"))
+            }
+        }
+        val req = buildRequest(history, sys)
         val errors = mutableListOf<String>()
         var switches = 0
         val now = System.currentTimeMillis()

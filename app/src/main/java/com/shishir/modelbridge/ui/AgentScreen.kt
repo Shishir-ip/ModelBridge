@@ -272,7 +272,7 @@ private fun AgentListView(
             onClick = {
                 haptic(HapticFeedbackType.LongPress)
                 if (!Store.hasAgentKey(state)) {
-                    Toast.makeText(context, "Add an API key or download an on-device model to run tasks", Toast.LENGTH_LONG).show()
+                    Toast.makeText(context, "Add a cloud API key to run tasks", Toast.LENGTH_LONG).show()
                     onOpenKeys()
                 } else {
                     val sess = AgentSession()
@@ -281,9 +281,9 @@ private fun AgentListView(
                 }
             },
             modifier = Modifier.align(Alignment.BottomEnd).padding(20.dp),
-            shape = RoundedCornerShape(18.dp),
-            containerColor = MbAccent,
-            contentColor = Color.White
+            shape = RoundedCornerShape(16.dp),
+            containerColor = MaterialTheme.colorScheme.primary,
+            contentColor = MaterialTheme.colorScheme.onPrimary
         ) { Icon(Icons.Rounded.Add, "New task") }
     }
 
@@ -402,14 +402,10 @@ private fun AgentSessionView(
     // this effect the WebView keeps its last pending=true render and the typing
     // dots animate forever. Re-render on every running-state change.
     var wasRunning by remember(session.id) { mutableStateOf(false) }
-    var showBurst by remember(session.id) { mutableStateOf(false) }
     LaunchedEffect(running) {
         if (wasRunning && !running) {
             val last = liveSteps.lastOrNull { it.kind != "status" }
-            if (last != null && last.kind != "error") {
-                mbHaptics.success()
-                showBurst = true
-            }
+            if (last != null && last.kind != "error") mbHaptics.success()
         }
         wasRunning = running
         render(force = true)
@@ -461,7 +457,7 @@ private fun AgentSessionView(
         if ((text.isEmpty() && pendingAtt.isEmpty()) || running) return
         haptic(HapticFeedbackType.LongPress)
         if (!Store.hasAgentKey(state)) {
-            Toast.makeText(context, "Add an API key or download an on-device model to run tasks", Toast.LENGTH_LONG).show(); onOpenKeys(); return
+            Toast.makeText(context, "Add a cloud API key to run tasks", Toast.LENGTH_LONG).show(); onOpenKeys(); return
         }
         // attachments: images go into the workspace AND the vision message; text files are
         // copied into the workspace so the agent can read/edit them with its tools.
@@ -641,18 +637,14 @@ private fun AgentSessionView(
                     onClick = { modeMenu = true },
                     label = {
                         Text(
-                            if (session.mode == "key" && session.keyId.startsWith("local-"))
-                                LocalModelCatalog.byId(session.keyId.removePrefix("local-"))?.name ?: "On-device"
-                            else if (session.mode == "key") state.keys.find { it.id == session.keyId }?.displayLabel() ?: "Key"
+                            if (session.mode == "key") state.keys.find { it.id == session.keyId }?.displayLabel() ?: "Key"
                             else "Auto · failover",
                             fontSize = 12.sp
                         )
                     },
                     leadingIcon = {
                         Icon(
-                            if (session.mode == "key" && session.keyId.startsWith("local-")) Icons.Rounded.Memory
-                            else if (session.mode == "key") Icons.Rounded.Key
-                            else Icons.Rounded.AutoAwesome,
+                            if (session.mode == "key") Icons.Rounded.Key else Icons.Rounded.AutoAwesome,
                             null, Modifier.size(14.dp)
                         )
                     }
@@ -670,18 +662,6 @@ private fun AgentSessionView(
                                     color = MaterialTheme.colorScheme.onSurfaceVariant)
                             }
                         }, onClick = { modeMenu = false; Store.upsertAgentSession(session.copy(mode = "key", keyId = k.id, steps = steps, title = title)) })
-                    }
-                    val localSpecs = state.localModels.filter { it.enabled && it.downloadedAt > 0 }
-                        .mapNotNull { LocalModelCatalog.byId(it.id) }
-                    if (localSpecs.isNotEmpty()) HorizontalDivider()
-                    localSpecs.forEach { spec ->
-                        DropdownMenuItem(text = {
-                            Column {
-                                Text("${spec.name} (on-device)", fontSize = 13.sp)
-                                Text("Runs locally · best for simple tasks · auto-used when offline", fontSize = 10.sp,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant)
-                            }
-                        }, onClick = { modeMenu = false; Store.upsertAgentSession(session.copy(mode = "key", keyId = "local-" + spec.id, steps = steps, title = title)) })
                     }
                 }
             }
@@ -746,10 +726,6 @@ private fun AgentSessionView(
                 },
                 modifier = Modifier.fillMaxSize().alpha(if (webReady) 1f else 0f)
             )
-            // completion celebration (#12) — checkmark draw-on + particle burst
-            if (showBurst) {
-                CompletionBurst(Modifier.fillMaxSize()) { showBurst = false }
-            }
             if (steps.isEmpty() && !running) {
                 Column(Modifier.fillMaxSize().padding(horizontal = 32.dp),
                     horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {

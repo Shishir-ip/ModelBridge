@@ -82,9 +82,6 @@ import androidx.compose.ui.window.DialogProperties
 import com.shishir.modelbridge.core.Store
 import kotlinx.coroutines.delay
 
-/** The single restrained brand accent (violet) used for active tab, FABs, server aura, streaming glow. */
-val MbAccent = Color(0xFF8B5CF6)
-
 /** Provider brand colors for the small identity dots on key cards / activity rows. */
 fun providerColor(id: String): Color = when (id) {
     "gemini" -> Color(0xFF4285F4)
@@ -201,8 +198,8 @@ fun Modifier.mbPress(
 data class MbTab(val route: String, val label: String, val icon: ImageVector)
 
 /**
- * Animated bottom navigation (#4 + #2): a violet pill springs between tabs instead of
- * snapping; the selected icon/label tint to the accent. Constant height, never hides on scroll.
+ * Animated bottom navigation: a neutral monochrome pill springs between tabs instead of
+ * snapping; the selected icon/label tint to onSurface. Constant height, never hides on scroll.
  */
 @Composable
 fun MbTabBar(tabs: List<MbTab>, selected: String, onSelect: (String) -> Unit, modifier: Modifier = Modifier) {
@@ -226,13 +223,13 @@ fun MbTabBar(tabs: List<MbTab>, selected: String, onSelect: (String) -> Unit, mo
                 .width(tabWidth)
                 .height(64.dp)
                 .padding(horizontal = 10.dp, vertical = 8.dp)
-                .background(MbAccent.copy(alpha = 0.14f), RoundedCornerShape(18.dp))
+                .background(MaterialTheme.colorScheme.onSurface.copy(alpha = 0.08f), RoundedCornerShape(18.dp))
         )
         Row(Modifier.fillMaxSize()) {
             tabs.forEach { t ->
                 val isSel = t.route == selected
                 val tint by animateColorAsState(
-                    if (isSel) MbAccent else MaterialTheme.colorScheme.onSurfaceVariant,
+                    if (isSel) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant,
                     tween(200), label = "tabTint"
                 )
                 Column(
@@ -288,12 +285,13 @@ fun MbCollapsingHeader(
 
 /**
  * Slow drifting ambient aura behind the Home server card while running (#15).
- * Two soft radial glows (violet + green) orbit gently; disabled under reduce-motion.
+ * Two soft neutral monochrome glows orbit gently; disabled under reduce-motion.
  */
 @Composable
 fun ServerAura(modifier: Modifier = Modifier) {
     val reduceMotion = LocalReduceMotion.current
     if (reduceMotion) return
+    val neutral = MaterialTheme.colorScheme.onSurface
     val transition = rememberInfiniteTransition(label = "aura")
     val t by transition.animateFloat(
         0f, 1f, infiniteRepeatable(tween(9000, easing = LinearEasing), RepeatMode.Restart), label = "drift"
@@ -304,11 +302,11 @@ fun ServerAura(modifier: Modifier = Modifier) {
         val c1 = Offset(w * (0.30f + 0.18f * kotlin.math.cos(a)), h * (0.4f + 0.2f * kotlin.math.sin(a)))
         val c2 = Offset(w * (0.72f + 0.16f * kotlin.math.cos(a + 2f)), h * (0.6f + 0.18f * kotlin.math.sin(a + 1f)))
         drawCircle(
-            brush = Brush.radialGradient(listOf(MbAccent.copy(alpha = 0.16f), Color.Transparent), center = c1, radius = w * 0.5f),
+            brush = Brush.radialGradient(listOf(neutral.copy(alpha = 0.07f), Color.Transparent), center = c1, radius = w * 0.5f),
             radius = w * 0.5f, center = c1
         )
         drawCircle(
-            brush = Brush.radialGradient(listOf(Accent.green.copy(alpha = 0.12f), Color.Transparent), center = c2, radius = w * 0.45f),
+            brush = Brush.radialGradient(listOf(neutral.copy(alpha = 0.05f), Color.Transparent), center = c2, radius = w * 0.45f),
             radius = w * 0.45f, center = c2
         )
     }
@@ -369,75 +367,4 @@ fun MbImageLightbox(src: String, onDismiss: () -> Unit) {
     }
 }
 
-/**
- * Agent completion celebration (#12): a green checkmark draws itself on inside a soft
- * ring while a brief particle burst radiates outward, then everything fades. Success
- * should feel like success. Respects reduce-motion (static check, no particles).
- */
-@Composable
-fun CompletionBurst(modifier: Modifier = Modifier, onDone: () -> Unit) {
-    val reduceMotion = LocalReduceMotion.current
-    val draw = remember { Animatable(0f) }
-    val burst = remember { Animatable(0f) }
-    val fade = remember { Animatable(1f) }
-    LaunchedEffect(Unit) {
-        if (reduceMotion) {
-            draw.snapTo(1f)
-            delay(900)
-        } else {
-            draw.animateTo(1f, tween(420, easing = androidx.compose.animation.core.FastOutSlowInEasing))
-            burst.animateTo(1f, tween(650, easing = androidx.compose.animation.core.LinearOutSlowInEasing))
-            delay(250)
-        }
-        fade.animateTo(0f, tween(320))
-        onDone()
-    }
-    val green = Accent.green
-    Canvas(modifier.fillMaxSize()) {
-        val cx = size.width / 2f
-        val cy = size.height * 0.38f
-        val r = 34.dp.toPx()
-        val alpha = fade.value
-        // soft halo
-        drawCircle(
-            brush = Brush.radialGradient(listOf(green.copy(alpha = 0.22f * alpha), Color.Transparent), center = Offset(cx, cy), radius = r * 3f),
-            radius = r * 3f, center = Offset(cx, cy)
-        )
-        // ring
-        drawCircle(green.copy(alpha = 0.35f * alpha), radius = r, center = Offset(cx, cy), style = Stroke(2.5.dp.toPx()))
-        // checkmark draw-on
-        val p = draw.value
-        if (p > 0f) {
-            val path = Path().apply {
-                moveTo(cx - r * 0.42f, cy + r * 0.02f)
-                lineTo(cx - r * 0.10f, cy + r * 0.34f)
-                lineTo(cx + r * 0.46f, cy - r * 0.30f)
-            }
-            val measure = android.graphics.PathMeasure().apply { setPath(path.asAndroidPath(), false) }
-            val seg = android.graphics.Path()
-            measure.getSegment(0f, measure.length * p, seg, true)
-            drawPath(
-                seg.asComposePath(), green.copy(alpha = alpha),
-                style = Stroke(4.dp.toPx(), cap = StrokeCap.Round)
-            )
-        }
-        // particle burst
-        if (!reduceMotion && burst.value > 0f) {
-            val b = burst.value
-            val n = 12
-            for (i in 0 until n) {
-                val ang = (i.toFloat() / n) * 2f * Math.PI.toFloat()
-                val dist = r * (1.3f + 1.9f * b)
-                val px = cx + kotlin.math.cos(ang) * dist
-                val py = cy + kotlin.math.sin(ang) * dist
-                val pr = (3.2f * (1f - b)).dp.toPx()
-                if (pr > 0.2f) {
-                    drawCircle(
-                        (if (i % 3 == 0) MbAccent else green).copy(alpha = (1f - b) * alpha),
-                        radius = pr, center = Offset(px, py)
-                    )
-                }
-            }
-        }
-    }
-}
+

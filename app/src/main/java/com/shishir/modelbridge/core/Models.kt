@@ -249,6 +249,7 @@ data class ChatSession(
     val mode: String = "auto",              // auto | key
     val keyId: String = "",                 // used when mode == "key"
     val systemPrompt: String = "",
+    val webSearch: Boolean = false,         // ground replies with live web results (cloud keys)
     val messages: List<ChatMessage> = emptyList(),
     val createdAt: Long = System.currentTimeMillis(),
     val updatedAt: Long = System.currentTimeMillis(),
