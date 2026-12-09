@@ -34,21 +34,35 @@ object AgentRunner {
         val sess = Store.state.value.agentSessions.firstOrNull { it.id == sessionId } ?: return
         runningId.value = sessionId
         val root = AgentTools.workspaceRoot(context.filesDir, sessionId)
-        val rawCandidates = if (sess.mode == "key")
-            Store.state.value.keys.filter { it.id == sess.keyId && it.enabled }
-        else BridgeEngine().resolveCandidates("auto")
-        // On-device models are text-only chat and cannot produce the structured tool-calls
-        // the Agent needs. Agent tasks require a cloud API key — fail clearly, not silently.
-        val candidates = rawCandidates.filter { it.providerId != "local" }
-        if (candidates.isEmpty()) {
-            val msg = "Agent tasks need a cloud API key (Gemini, Groq, OpenRouter, OpenAI…). " +
-                "On-device models are text-only chat — they can't build apps, make files, browse " +
-                "the web or use GitHub. Add a cloud key in the Keys tab, then run this task again."
-            val errSteps = sess.steps.filterNot { it.kind == "status" } + AgentStep(kind = "error", content = msg)
-            Store.upsertAgentSession(sess.copy(steps = errSteps, updatedAt = System.currentTimeMillis()))
-            Notify.agentDone(context, sess.title, msg, sessionId)
-            runningId.value = null
-            return
+        val state = Store.state.value
+        val localKeys = state.localModels.filter { it.enabled && it.downloadedAt > 0 }.mapNotNull { lm ->
+            LocalModelCatalog.byId(lm.id)?.let {
+                ApiKeyEntry(id = "local-" + lm.id, label = it.name, providerId = "local",
+                    apiKey = "local", modelCode = lm.id, enabled = true)
+            }
+        }
+        val cloud = if (sess.mode == "key") state.keys.filter { it.id == sess.keyId && it.enabled }
+        else BridgeEngine().resolveCandidates("auto").filter { it.providerId != "local" }
+        // Gated local-agent rule: on-device models drive tasks ONLY when manually
+        // selected or when the phone is offline. Otherwise cloud keys are used.
+        val selection = LocalAgent.choose(sess.mode, sess.keyId, cloud, localKeys, LocalAgent.isOnline(context))
+        val candidates = when (selection) {
+            is LocalAgent.Selection.Error -> {
+                val errSteps = sess.steps.filterNot { it.kind == "status" } + AgentStep(kind = "error", content = selection.message)
+                Store.upsertAgentSession(sess.copy(steps = errSteps, updatedAt = System.currentTimeMillis()))
+                Notify.agentDone(context, sess.title, selection.message, sessionId)
+                runningId.value = null
+                return
+            }
+            is LocalAgent.Selection.Use -> {
+                if (selection.notice.isNotBlank()) {
+                    Store.log(LogEntry(type = LogType.INFO, message = selection.notice))
+                    val noticeSteps = sess.steps.filterNot { it.kind == "status" } +
+                        AgentStep(kind = "status", content = selection.notice)
+                    Store.upsertAgentSession(sess.copy(steps = noticeSteps, updatedAt = System.currentTimeMillis()))
+                }
+                selection.candidates
+            }
         }
         val engine = AgentEngine()
         current = engine

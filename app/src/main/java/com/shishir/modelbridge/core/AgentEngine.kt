@@ -25,7 +25,7 @@ class AgentEngine {
     private val json = Json { ignoreUnknownKeys = true }
 
     @Volatile private var cancelled = false
-    fun cancel() { cancelled = true }
+    fun cancel() { cancelled = true; LocalLlm.cancel() }
 
     companion object {
 

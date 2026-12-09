@@ -272,7 +272,7 @@ private fun AgentListView(
             onClick = {
                 haptic(HapticFeedbackType.LongPress)
                 if (!Store.hasAgentKey(state)) {
-                    Toast.makeText(context, "Agent needs a cloud API key — on-device models are chat-only", Toast.LENGTH_LONG).show()
+                    Toast.makeText(context, "Add an API key or download an on-device model to run tasks", Toast.LENGTH_LONG).show()
                     onOpenKeys()
                 } else {
                     val sess = AgentSession()
@@ -461,7 +461,7 @@ private fun AgentSessionView(
         if ((text.isEmpty() && pendingAtt.isEmpty()) || running) return
         haptic(HapticFeedbackType.LongPress)
         if (!Store.hasAgentKey(state)) {
-            Toast.makeText(context, "Agent needs a cloud API key — on-device models are chat-only", Toast.LENGTH_LONG).show(); onOpenKeys(); return
+            Toast.makeText(context, "Add an API key or download an on-device model to run tasks", Toast.LENGTH_LONG).show(); onOpenKeys(); return
         }
         // attachments: images go into the workspace AND the vision message; text files are
         // copied into the workspace so the agent can read/edit them with its tools.
@@ -641,13 +641,20 @@ private fun AgentSessionView(
                     onClick = { modeMenu = true },
                     label = {
                         Text(
-                            if (session.mode == "key") state.keys.find { it.id == session.keyId }?.displayLabel() ?: "Key"
+                            if (session.mode == "key" && session.keyId.startsWith("local-"))
+                                LocalModelCatalog.byId(session.keyId.removePrefix("local-"))?.name ?: "On-device"
+                            else if (session.mode == "key") state.keys.find { it.id == session.keyId }?.displayLabel() ?: "Key"
                             else "Auto · failover",
                             fontSize = 12.sp
                         )
                     },
                     leadingIcon = {
-                        Icon(if (session.mode == "key") Icons.Rounded.Key else Icons.Rounded.AutoAwesome, null, Modifier.size(14.dp))
+                        Icon(
+                            if (session.mode == "key" && session.keyId.startsWith("local-")) Icons.Rounded.Memory
+                            else if (session.mode == "key") Icons.Rounded.Key
+                            else Icons.Rounded.AutoAwesome,
+                            null, Modifier.size(14.dp)
+                        )
                     }
                 )
                 DropdownMenu(expanded = modeMenu, onDismissRequest = { modeMenu = false }) {
@@ -663,6 +670,18 @@ private fun AgentSessionView(
                                     color = MaterialTheme.colorScheme.onSurfaceVariant)
                             }
                         }, onClick = { modeMenu = false; Store.upsertAgentSession(session.copy(mode = "key", keyId = k.id, steps = steps, title = title)) })
+                    }
+                    val localSpecs = state.localModels.filter { it.enabled && it.downloadedAt > 0 }
+                        .mapNotNull { LocalModelCatalog.byId(it.id) }
+                    if (localSpecs.isNotEmpty()) HorizontalDivider()
+                    localSpecs.forEach { spec ->
+                        DropdownMenuItem(text = {
+                            Column {
+                                Text("${spec.name} (on-device)", fontSize = 13.sp)
+                                Text("Runs locally · best for simple tasks · auto-used when offline", fontSize = 10.sp,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            }
+                        }, onClick = { modeMenu = false; Store.upsertAgentSession(session.copy(mode = "key", keyId = "local-" + spec.id, steps = steps, title = title)) })
                     }
                 }
             }

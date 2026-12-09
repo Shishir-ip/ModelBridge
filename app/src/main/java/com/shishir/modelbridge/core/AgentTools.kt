@@ -6,6 +6,7 @@ import android.graphics.pdf.PdfDocument
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
@@ -292,6 +293,27 @@ object AgentTools {
 
     fun str(o: JsonObject, k: String): String = o[k]?.jsonPrimitive?.content ?: ""
 
+    /**
+     * Path argument tolerant of the synonymous names small on-device models emit
+     * (filename / file / name / file_path …). Returns the first non-blank match.
+     */
+    fun pathOf(o: JsonObject): String {
+        for (k in listOf("path", "filename", "file_name", "file", "name", "file_path", "filepath", "target")) {
+            val v = o[k]?.jsonPrimitive?.contentOrNull
+            if (!v.isNullOrBlank()) return v
+        }
+        return ""
+    }
+
+    /** Content argument tolerant of text / body aliases. Returns first present value. */
+    fun contentOf(o: JsonObject): String {
+        for (k in listOf("content", "text", "body", "contents", "data")) {
+            val v = o[k]?.jsonPrimitive?.contentOrNull
+            if (v != null) return v
+        }
+        return ""
+    }
+
     private fun rowsOf(jsonStr: String): List<List<String>> =
         runCatching {
             Json.parseToJsonElement(jsonStr).jsonArray.map { row ->
@@ -340,20 +362,20 @@ object AgentTools {
     /** Execute a non-GitHub tool. Returns the text fed back to the model. */
     fun execute(name: String, args: JsonObject, root: File): String = try {
         when (name) {
-            "write_file" -> writeFile(root, str(args, "path"), str(args, "content"))
-            "edit_file" -> editFile(root, str(args, "path"), str(args, "old_text"), str(args, "new_text"),
+            "write_file" -> writeFile(root, pathOf(args), contentOf(args))
+            "edit_file" -> editFile(root, pathOf(args), str(args, "old_text"), str(args, "new_text"),
                 args["replace_all"]?.jsonPrimitive?.content == "true")
-            "read_file" -> readFile(root, str(args, "path"))
-            "list_files" -> listFiles(root, str(args, "path"))
-            "delete_file" -> deleteFile(root, str(args, "path"))
-            "make_pdf" -> makePdf(root, str(args, "path"), str(args, "title"), str(args, "content"))
-            "make_docx" -> makeDocx(root, str(args, "path"), str(args, "title"), str(args, "content"))
-            "make_pptx" -> makePptx(root, str(args, "path"), args["slides"]?.toString() ?: "[]")
-            "make_xlsx" -> makeXlsx(root, str(args, "path"), args["sheets"]?.toString() ?: "[]")
-            "make_csv" -> makeCsv(root, str(args, "path"), args["rows"]?.toString() ?: "[]")
-            "make_epub" -> makeEpub(root, str(args, "path"), str(args, "title"), str(args, "author"), args["chapters"]?.toString() ?: "[]")
+            "read_file" -> readFile(root, pathOf(args))
+            "list_files" -> listFiles(root, pathOf(args))
+            "delete_file" -> deleteFile(root, pathOf(args))
+            "make_pdf" -> makePdf(root, pathOf(args), str(args, "title"), contentOf(args))
+            "make_docx" -> makeDocx(root, pathOf(args), str(args, "title"), contentOf(args))
+            "make_pptx" -> makePptx(root, pathOf(args), args["slides"]?.toString() ?: "[]")
+            "make_xlsx" -> makeXlsx(root, pathOf(args), args["sheets"]?.toString() ?: "[]")
+            "make_csv" -> makeCsv(root, pathOf(args), args["rows"]?.toString() ?: "[]")
+            "make_epub" -> makeEpub(root, pathOf(args), str(args, "title"), str(args, "author"), args["chapters"]?.toString() ?: "[]")
             "search_workspace" -> AgentExtras.searchWorkspace(root, str(args, "query"))
-            "remember" -> AgentExtras.writeMemory(root, str(args, "content"))
+            "remember" -> AgentExtras.writeMemory(root, contentOf(args))
             "run_js" -> AgentExtras.runJs(str(args, "code"))
             "run_python" -> AgentExtras.runPython(str(args, "code"))
             "list_checkpoints" -> {
@@ -368,7 +390,7 @@ object AgentTools {
                 Checkpoints.restore(root, cp)
                 "Restored workspace from checkpoint $id"
             }
-            "fetch_image" -> fetchImage(root, str(args, "url"), str(args, "path"))
+            "fetch_image" -> fetchImage(root, str(args, "url"), pathOf(args))
             "web_search" -> {
                 val q = str(args, "query")
                 if (q.isBlank()) "Error: query is empty." else WebTools.formatResults(WebTools.search(q))

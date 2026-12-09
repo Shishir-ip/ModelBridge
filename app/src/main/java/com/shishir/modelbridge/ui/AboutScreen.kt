@@ -70,8 +70,12 @@ fun AboutScreen(onBack: () -> Unit) {
                     scope.launch {
                         val result = Updater.check()
                         checking = false
-                        if (result != null) { info = result; showUpdate = true }
-                        else status = "You're on the latest version"
+                        when (result) {
+                            is com.shishir.modelbridge.core.CheckResult.Available -> { info = result.info; showUpdate = true }
+                            is com.shishir.modelbridge.core.CheckResult.UpToDate ->
+                                status = "You're on the latest version (v${BuildConfig.VERSION_NAME})"
+                            is com.shishir.modelbridge.core.CheckResult.Error -> status = result.message
+                        }
                     }
                 }
             }

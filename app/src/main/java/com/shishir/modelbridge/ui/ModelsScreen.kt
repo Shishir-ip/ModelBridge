@@ -74,8 +74,9 @@ fun ModelsScreen(onBack: () -> Unit) {
             Spacer(Modifier.height(8.dp))
             Text("Enabled models work like normal API keys for Chat and your LAN server, and they " +
                 "take over automatically when your cloud keys run out. Everything stays on this phone — " +
-                "no internet, no account, no API key needed. They are text-only: Agent tasks (building " +
-                "apps, files, web, GitHub) still need a cloud API key.",
+                "no internet, no account, no API key needed. They can also run Agent tasks (files, " +
+                "documents, web, GitHub) when you pick one in the Agent model chip or when you're offline — " +
+                "best for simple tasks; cloud keys are stronger for complex builds.",
                 fontSize = 11.sp, lineHeight = 15.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
         Spacer(Modifier.height(14.dp))
@@ -199,7 +200,7 @@ fun ModelsScreen(onBack: () -> Unit) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Icon(Icons.Rounded.Info, null, Modifier.size(13.dp), tint = Accent.amber)
                     Spacer(Modifier.width(5.dp))
-                    Text("Text-only · no vision. Works in Chat & server; Agent tasks need a cloud key.",
+                    Text("Text-only · no vision. Chat & server always; Agent when selected or offline.",
                         fontSize = 10.sp, lineHeight = 14.sp, color = Accent.amber)
                 }
                 Spacer(Modifier.height(10.dp))
@@ -271,8 +272,9 @@ fun ModelsScreen(onBack: () -> Unit) {
         Text("Models are downloaded once from the public litert-community repository on HuggingFace and " +
             "stored privately inside the app. Deleting a model frees its space immediately. " +
             "On-device answers are slower and simpler than cloud models — they are your offline safety net " +
-            "for Chat. All of them are text-only (no image understanding or generation); for Agent tasks " +
-            "like building apps or making documents, use a cloud API key.",
+            "for Chat, and can run Agent tasks when you select one in the Agent model chip or when the phone " +
+            "is offline (simple-to-medium tasks work best). All of them are text-only — no image understanding " +
+            "or generation; for complex builds, a cloud API key is still the strongest option.",
             fontSize = 11.sp, lineHeight = 15.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
         Spacer(Modifier.height(24.dp))
     }

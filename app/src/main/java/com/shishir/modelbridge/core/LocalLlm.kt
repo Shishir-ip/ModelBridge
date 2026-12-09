@@ -50,12 +50,17 @@ object LocalLlm {
         }
     }
 
-    /** Blocking generation with a per-token callback. Returns the full text. */
-    fun generate(context: Context, spec: LocalModelSpec, prompt: String, maxTokens: Int, onToken: (String) -> Unit): String {
+    /** Blocking generation with a per-token callback. Returns the full text.
+     *  [promptReserveTokens] is the prompt share of the total context window;
+     *  agent turns need a much larger share than chat. */
+    fun generate(
+        context: Context, spec: LocalModelSpec, prompt: String, maxTokens: Int,
+        promptReserveTokens: Int = 1024, onToken: (String) -> Unit
+    ): String {
         // MediaPipe setMaxTokens is the TOTAL context (prompt + generation). Reserve
         // room for the answer so a long history can't starve generation to zero tokens.
-        val genReserve = maxTokens.coerceIn(64, 1024)
-        val totalCtx = (genReserve + 1024).coerceAtMost(4096)
+        val genReserve = maxTokens.coerceIn(64, 1536)
+        val totalCtx = (genReserve + promptReserveTokens).coerceIn(512, 4096)
         ensureLoaded(context, spec, totalCtx)
         // A previous early-stopped generation may still be running natively.
         val waitStart = System.currentTimeMillis()
@@ -74,6 +79,7 @@ object LocalLlm {
         var stopped = false
         val listener = ProgressListener<String> { partial, done ->
             if (done) { nativeBusy = false; latch.countDown() }
+            if (cancelled) { stopped = true; latch.countDown(); return@ProgressListener }
             if (stopped || partial.isEmpty()) return@ProgressListener
             var piece = partial
             for (marker in stopMarkers) {
@@ -192,6 +198,9 @@ object LocalBridge {
             executed = true
             val spec = LocalModelCatalog.byId(key.modelCode)
                 ?: throw IOException("Unknown on-device model: ${key.modelCode}")
+            // Agent turns carry a tools array — route them through the JSON
+            // tool-call shim so on-device models can drive the same tool loop.
+            if (req.containsKey("tools")) return executeAgent(spec)
             val messages = extractMessages(req)
             if (messages.isEmpty()) throw IOException("Empty prompt")
             // ~1024-token prompt reserve (≈3 chars/token) to fit the total context.
@@ -265,6 +274,98 @@ object LocalBridge {
                 }
                 response(source.asResponseBody(), "text/event-stream")
             }
+        }
+
+        /**
+         * Local agent turn: compact protocol prompt + converted history, generate,
+         * parse the JSON action with up to 2 correction retries, then synthesize a
+         * standard OpenAI response (tool_calls or content) so AgentEngine runs unchanged.
+         */
+        private fun executeAgent(spec: LocalModelSpec): Response {
+            val requested = req["tools"]?.jsonArray?.mapNotNull {
+                it.jsonObject["function"]?.jsonObject?.get("name")?.jsonPrimitive?.contentOrNull
+            }?.toSet() ?: emptySet()
+            val online = LocalAgent.isOnline(context)
+            var allowed = LocalAgent.allowedTools(requested, online)
+            if (allowed.isEmpty()) throw IOException("No compatible tools for the on-device model")
+            val raw = req["messages"]?.jsonArray?.map { it.jsonObject } ?: emptyList()
+            var history = LocalAgent.convertHistory(raw)
+            // Loop guard: correct repeated identical failures (3×), hard-block the tool (5×).
+            val loop = LocalAgent.loopInfo(raw)
+            if (loop != null && loop.count >= 3) {
+                history = history + ("user" to LocalAgent.loopCorrection(loop))
+                if (loop.count >= 5) allowed = allowed - loop.name
+                if (allowed.isEmpty()) throw IOException("On-device model kept failing — stop the task and try a simpler prompt or a larger model")
+            }
+            val system = LocalAgent.systemPrompt(allowed, online, LocalAgent.memoryFrom(raw))
+            val hadTools = LocalAgent.hasToolResults(raw)
+            val maxTokens = 1536
+            var lastText = ""
+            var action: LocalAgent.Action? = null
+            var pushbacks = 0
+            var generations = 0
+            // Up to 5 generations: malformed-JSON correction retries + up to two
+            // "you claimed Done without doing any work" pushbacks (concrete example).
+            while (generations < 5 && action == null) {
+                generations++
+                val msgs = listOf("system" to system) + history
+                // ~2300 tokens of history fits the 2560-token prompt share (4096 - 1536).
+                val prompt = LocalLlm.buildPrompt(spec, LocalLlm.trimMessages(msgs, 7000))
+                val text = LocalLlm.generate(context, spec, prompt, maxTokens, promptReserveTokens = 3072) {}
+                lastText = text
+                val parsed = LocalAgent.parseAction(text, allowed)
+                when {
+                    parsed is LocalAgent.Action.Tool -> action = parsed
+                    parsed is LocalAgent.Action.Reply && !hadTools && pushbacks < 2 -> {
+                        // Premature "Done" with zero tool calls — make it actually work.
+                        pushbacks++
+                        history = history + ("assistant" to text.take(600)) + ("user" to LocalAgent.PUSHBACK_PROMPT)
+                    }
+                    parsed != null -> action = parsed
+                    else -> {
+                        if (text.isNotBlank()) history = history + ("assistant" to text.take(600))
+                        history = history + ("user" to LocalAgent.RETRY_PROMPT)
+                    }
+                }
+            }
+            val final = action
+                ?: if (lastText.isNotBlank()) LocalAgent.Action.Reply(lastText.take(2000))
+                else throw IOException("On-device model returned no usable output")
+            val id = "chatcmpl-local-" + System.currentTimeMillis()
+            val body = buildJsonObject {
+                put("id", id); put("object", "chat.completion"); put("created", System.currentTimeMillis() / 1000)
+                put("model", spec.id)
+                putJsonArray("choices") {
+                    addJsonObject {
+                        put("index", 0)
+                        putJsonObject("message") {
+                            put("role", "assistant")
+                            when (final) {
+                                is LocalAgent.Action.Tool -> {
+                                    put("content", JsonNull)
+                                    putJsonArray("tool_calls") {
+                                        addJsonObject {
+                                            put("id", "call_local_" + System.currentTimeMillis())
+                                            put("type", "function")
+                                            putJsonObject("function") {
+                                                put("name", final.name)
+                                                put("arguments", final.args.toString())
+                                            }
+                                        }
+                                    }
+                                }
+                                is LocalAgent.Action.Reply -> put("content", final.text)
+                            }
+                        }
+                        put("finish_reason", if (final is LocalAgent.Action.Tool) "tool_calls" else "stop")
+                    }
+                }
+                putJsonObject("usage") {
+                    put("prompt_tokens", 0); put("completion_tokens", lastText.length / 4)
+                    put("total_tokens", lastText.length / 4)
+                }
+            }.toString()
+            return response(body.toResponseBody("application/json; charset=utf-8".toMediaType()), "application/json")
         }
 
         private fun response(body: ResponseBody, mime: String): Response =

@@ -27,6 +27,14 @@ data class UpdateInfo(
     val apkSize: Long
 )
 
+/** Distinguishes "no update" from "check failed" — a failed check must never
+ *  be reported as "you're up to date". */
+sealed class CheckResult {
+    data class Available(val info: UpdateInfo) : CheckResult()
+    object UpToDate : CheckResult()
+    data class Error(val message: String) : CheckResult()
+}
+
 object Updater {
     const val REPO = "Shishir-ip/ModelBridge"
     const val REPO_URL = "https://github.com/$REPO"
@@ -37,25 +45,42 @@ object Updater {
     val downloadProgress = MutableStateFlow(-1f)   // -1 idle, 0..1 downloading, 2 done
     var downloadedFile: File? = null
 
-    suspend fun check(): UpdateInfo? = withContext(Dispatchers.IO) {
-        runCatching {
-            val req = Request.Builder()
-                .url("https://api.github.com/repos/$REPO/releases/latest")
-                .header("Accept", "application/vnd.github+json")
-                .header("User-Agent", "ModelBridge-Android")
-                .build()
-            val resp = client.newCall(req).execute()
-            val body = resp.body?.string() ?: ""
-            resp.close()
-            if (!resp.isSuccessful) return@runCatching null
-            val o = json.parseToJsonElement(body).jsonObject
-            val tag = o["tag_name"]?.jsonPrimitive?.content ?: return@runCatching null
-            val version = tag.removePrefix("v")
-            if (!isNewer(version, BuildConfig.VERSION_NAME)) return@runCatching null
-            val assets = o["assets"]?.jsonArray ?: return@runCatching null
-            val apk = assets.firstOrNull {
-                it.jsonObject["name"]?.jsonPrimitive?.content?.endsWith(".apk") == true
-            }?.jsonObject ?: return@runCatching null
+    /**
+     * Two independent paths so a rate-limited/blocked API can't fake "up to date":
+     * 1) api.github.com releases/latest (authenticated when a token is stored, no-cache)
+     * 2) github.com releases.atom + expanded_assets HTML — NOT API-rate-limited.
+     */
+    suspend fun check(): CheckResult = withContext(Dispatchers.IO) {
+        val api = runCatching { checkApi() }.getOrNull()
+        if (api != null) return@withContext api
+        val atom = runCatching { checkAtom() }.getOrNull()
+        if (atom != null) return@withContext atom
+        CheckResult.Error("Couldn't reach GitHub. Check your connection and try again.")
+    }
+
+    private fun checkApi(): CheckResult? {
+        val token = runCatching { Store.state.value.settings.githubToken }.getOrDefault("")
+        val b = Request.Builder()
+            .url("https://api.github.com/repos/$REPO/releases/latest")
+            .header("Accept", "application/vnd.github+json")
+            .header("User-Agent", "ModelBridge-Android")
+            .header("Cache-Control", "no-cache")
+            .header("Pragma", "no-cache")
+        if (token.isNotBlank()) b.header("Authorization", "Bearer $token")
+        val resp = client.newCall(b.build()).execute()
+        val body = resp.body?.string() ?: ""
+        val ok = resp.isSuccessful
+        resp.close()
+        if (!ok) return null
+        val o = runCatching { json.parseToJsonElement(body).jsonObject }.getOrNull() ?: return null
+        val tag = o["tag_name"]?.jsonPrimitive?.content ?: return null
+        val version = tag.removePrefix("v")
+        if (!isNewer(version, BuildConfig.VERSION_NAME)) return CheckResult.UpToDate
+        val assets = o["assets"]?.jsonArray ?: return null
+        val apk = assets.firstOrNull {
+            it.jsonObject["name"]?.jsonPrimitive?.content?.endsWith(".apk") == true
+        }?.jsonObject ?: return null
+        return CheckResult.Available(
             UpdateInfo(
                 version = version,
                 changelog = o["body"]?.jsonPrimitive?.content ?: "",
@@ -63,8 +88,75 @@ object Updater {
                 apkUrl = apk["browser_download_url"]?.jsonPrimitive?.content ?: "",
                 apkSize = apk["size"]?.jsonPrimitive?.content?.toLongOrNull() ?: 0L
             )
-        }.getOrNull()
+        )
     }
+
+    private fun checkAtom(): CheckResult? {
+        val resp = client.newCall(
+            Request.Builder().url("$REPO_URL/releases.atom")
+                .header("User-Agent", "ModelBridge-Android")
+                .header("Cache-Control", "no-cache").build()
+        ).execute()
+        val xml = resp.body?.string() ?: ""
+        val ok = resp.isSuccessful
+        resp.close()
+        if (!ok) return null
+        val rel = parseAtom(xml) ?: return null
+        val version = rel.tag.removePrefix("v")
+        if (!isNewer(version, BuildConfig.VERSION_NAME)) return CheckResult.UpToDate
+        // Asset list HTML is served from github.com (no API rate limit).
+        var apkUrl = ""
+        runCatching {
+            val r2 = client.newCall(
+                Request.Builder().url("$REPO_URL/releases/expanded_assets/${rel.tag}")
+                    .header("User-Agent", "ModelBridge-Android").build()
+            ).execute()
+            val html = r2.body?.string() ?: ""
+            val ok2 = r2.isSuccessful
+            r2.close()
+            if (ok2) apkUrl = parseAssetHtml(html) ?: ""
+        }
+        if (apkUrl.isBlank()) apkUrl = "$REPO_URL/releases/download/${rel.tag}/ModelBridge-v$version.apk"
+        return CheckResult.Available(
+            UpdateInfo(
+                version = version,
+                changelog = stripHtml(rel.changelogHtml),
+                releaseUrl = rel.url.ifBlank { "$REPO_URL/releases/tag/${rel.tag}" },
+                apkUrl = apkUrl,
+                apkSize = 0L
+            )
+        )
+    }
+
+    data class AtomRelease(val tag: String, val url: String, val changelogHtml: String)
+
+    /** First <entry> of a GitHub releases.atom feed = newest published release.
+     *  NOTE: the entry <title> is the release NAME (arbitrary text) — the actual
+     *  tag must be taken from the link URL (.../releases/tag/<tag>). */
+    fun parseAtom(xml: String): AtomRelease? {
+        val entry = Regex("<entry>(.*?)</entry>", RegexOption.DOT_MATCHES_ALL).find(xml)?.groupValues?.get(1) ?: return null
+        val url = Regex("<link[^>]*href=\"([^\"]+)\"").find(entry)?.groupValues?.get(1)?.let { xmlUnescape(it) } ?: ""
+        val tag = url.substringAfter("/releases/tag/", "").substringBefore('?').trim()
+        if (tag.isBlank()) return null
+        val content = Regex("<content[^>]*>(.*?)</content>", RegexOption.DOT_MATCHES_ALL).find(entry)?.groupValues?.get(1) ?: ""
+        return AtomRelease(tag, url, xmlUnescape(content))
+    }
+
+    /** First .apk download link from a release's expanded_assets HTML fragment. */
+    fun parseAssetHtml(html: String): String? =
+        Regex("href=\"([^\"]+\\.apk)\"").find(html)?.groupValues?.get(1)?.let { xmlUnescape(it) }
+
+    fun stripHtml(html: String): String =
+        html.replace(Regex("<br\\s*/?>"), "\n")
+            .replace(Regex("</(p|li|h[1-6]|div)>"), "\n")
+            .replace(Regex("<[^>]+>"), "")
+            .replace(Regex("\n{3,}"), "\n\n")
+            .trim()
+            .let { xmlUnescape(it) }   // atom content is HTML-escaped once more
+
+    fun xmlUnescape(s: String): String =
+        s.replace("&lt;", "<").replace("&gt;", ">").replace("&quot;", "\"")
+            .replace("&#39;", "'").replace("&apos;", "'").replace("&amp;", "&")
 
     fun isNewer(remote: String, local: String): Boolean {
         val r = remote.split(".").map { it.toIntOrNull() ?: 0 }
